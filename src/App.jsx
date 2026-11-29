@@ -21,15 +21,14 @@ import {
   Coins,
   AlertCircle,
   X,
-  Eye,
-  EyeOff,
   Package,
   Scissors,
   Layers,
+  Loader2,
 } from 'lucide-react';
 
 // ============================================================================
-// 1. KATALOG MATERIÁLŮ A PROFILŮ (SJEDNOCENÉ BAREVNÉ ŠTÍTKY + ÚSPORNÝ TISK)
+// 1. KATALOG MATERIÁLŮ, PROFILŮ A POLOH DLE ČSN EN ISO 128
 // ============================================================================
 
 const MATERIALS = [
@@ -38,7 +37,8 @@ const MATERIALS = [
     shortLabel: 'S235JR',
     label: 'S235JR – Běžná ocel',
     badgeClass: 'bg-white text-slate-800 border-slate-300',
-    printUnderline: '#cbd5e1',
+    printUnderline: '#94a3b8',
+    pdfRgb: [148, 163, 184],
     allowsExtra: true,
   },
   {
@@ -47,14 +47,16 @@ const MATERIALS = [
     label: 'S355J2 – Tvrdý materiál 355',
     badgeClass: 'bg-emerald-600 text-white border-emerald-700',
     printUnderline: '#16a34a',
+    pdfRgb: [22, 163, 74],
     allowsExtra: true,
   },
   {
     id: 'P235GH',
     shortLabel: 'P235GH',
-    label: 'Tlaková P235GH / P265GH – TR trubky',
+    label: 'P235GH – Kotlová / tlaková ocel',
     badgeClass: 'bg-amber-400 text-slate-950 border-amber-500',
     printUnderline: '#eab308',
+    pdfRgb: [234, 179, 8],
     allowsExtra: false,
   },
   {
@@ -63,77 +65,173 @@ const MATERIALS = [
     label: 'Nerez 1.4301 / 1.4404 / 1.4571',
     badgeClass: 'bg-blue-600 text-white border-blue-700',
     printUnderline: '#2563eb',
+    pdfRgb: [37, 99, 235],
     allowsExtra: false,
   },
   {
     id: 'ZARUVZDORNA',
-    shortLabel: 'Žáruvzdorná',
-    label: 'Žáruvzdorná 1.4828 / 1.4841',
-    badgeClass: 'bg-orange-500 text-white border-orange-600',
+    shortLabel: 'Žáruvzd.',
+    label: 'Žáruvzdorná ocel (1.4828 / 1.4841)',
+    badgeClass: 'bg-orange-600 text-white border-orange-700',
     printUnderline: '#ea580c',
-    allowsExtra: false,
-  },
-  {
-    id: 'HLINIK',
-    shortLabel: 'Hliník',
-    label: 'Hliník EN AW-6060 / 6082',
-    badgeClass: 'bg-slate-200 text-slate-800 border-slate-300',
-    printUnderline: '#64748b',
+    pdfRgb: [234, 88, 12],
     allowsExtra: false,
   },
 ];
 
 const MATERIAL_MAP = Object.fromEntries(MATERIALS.map((m) => [m.id, m]));
 
-const L_ORIENTATIONS = [
-  { id: 'up-back', label: 'L • nahoru vzadu' },
-  { id: 'up-front', label: '⌋ • nahoru vpředu' },
-  { id: 'down-back', label: 'Γ • dolů vzadu' },
-  { id: 'down-front', label: '⅂ • dolů vpředu' },
-];
+// Polohy profilů v půdorysu (pohled shora na stůl pily) dle normy ČSN EN ISO 128
+const PROFILE_ORIENTATIONS = {
+  I: [
+    { id: 'i-upright', label: 'I • nastojato (skrytá stojina)' },
+    { id: 'i-flat', label: 'H • naležato (viditelné příruby)' },
+  ],
+  U: [
+    { id: 'u-up', label: '⊔ • příruby nahoru' },
+    { id: 'u-down', label: '⊓ • příruby dolů (skryté)' },
+    { id: 'u-back', label: '[ • stojina vzadu (skrytá)' },
+    { id: 'u-front', label: '] • stojina vpředu (skrytá)' },
+  ],
+  L: [
+    { id: 'up-back', label: 'L • rameno nahoru vzadu' },
+    { id: 'up-front', label: '⌋ • rameno nahoru vpředu' },
+    { id: 'down-back', label: 'Γ • rameno dolů vzadu' },
+    { id: 'down-front', label: '⅂ • rameno dolů vpředu' },
+  ],
+  T: [
+    { id: 't-down', label: '⊤ • stojina dolů (skrytá)' },
+    { id: 't-up', label: '⊥ • stojina nahoru (viditelná)' },
+  ],
+  JEKL: [
+    { id: 'jekl-hollow', label: '□ • skryté stěny (dle ČSN)' },
+    { id: 'jekl-simple', label: '▭ • jen obrys' },
+  ],
+  TUBE: [
+    { id: 'tube-axis', label: '◯ • osa souměrnosti' },
+    { id: 'tube-hollow', label: '◎ • osa + skrytá stěna' },
+  ],
+  ROUND: [{ id: 'round-axis', label: '⊘ • plná tyč (osa dle ČSN)' }],
+  FLAT: [{ id: 'flat-solid', label: '▬ • plný profil (jen obrys)' }],
+};
 
-const STEEL_PROFILES = [
-  { name: 'IPE 80', kgPerM: 6.0, isRolled: true },
-  { name: 'IPE 100', kgPerM: 8.1, isRolled: true },
-  { name: 'IPE 120', kgPerM: 10.4, isRolled: true },
-  { name: 'IPE 140', kgPerM: 12.9, isRolled: true },
-  { name: 'IPE 160', kgPerM: 15.8, isRolled: true },
-  { name: 'IPE 180', kgPerM: 18.8, isRolled: true },
-  { name: 'IPE 200', kgPerM: 22.4, isRolled: true },
-  { name: 'IPE 240', kgPerM: 30.7, isRolled: true },
-  { name: 'HEA 100', kgPerM: 16.7, isRolled: true },
-  { name: 'HEA 120', kgPerM: 19.9, isRolled: true },
-  { name: 'HEA 140', kgPerM: 24.7, isRolled: true },
-  { name: 'HEA 160', kgPerM: 30.4, isRolled: true },
-  { name: 'HEB 120', kgPerM: 26.7, isRolled: true },
-  { name: 'HEB 160', kgPerM: 42.6, isRolled: true },
-  { name: 'UPN 80', kgPerM: 8.64, isRolled: true },
-  { name: 'UPN 100', kgPerM: 10.6, isRolled: true },
-  { name: 'UPN 120', kgPerM: 13.4, isRolled: true },
-  { name: 'UPN 140', kgPerM: 16.0, isRolled: true },
-  { name: 'UPE 120', kgPerM: 12.1, isRolled: true },
-  { name: 'L 40x40x4', kgPerM: 2.42, isRolled: true },
-  { name: 'L 50x50x5', kgPerM: 3.77, isRolled: true },
-  { name: 'L 60x60x5', kgPerM: 4.57, isRolled: true },
-  { name: 'L 60x60x6', kgPerM: 5.42, isRolled: true },
-  { name: 'L 80x80x8', kgPerM: 9.63, isRolled: true },
-  { name: 'Jekl 40x40x3', kgPerM: 3.45, isRolled: false },
-  { name: 'Jekl 50x50x3', kgPerM: 4.39, isRolled: false },
-  { name: 'Jekl 60x60x4', kgPerM: 6.85, isRolled: false },
-  { name: 'Jekl 80x80x4', kgPerM: 9.36, isRolled: false },
-  { name: 'Jekl 100x100x5', kgPerM: 14.4, isRolled: false },
-  { name: 'Tr. Ø 48,3 x 3,2', kgPerM: 3.56, isRolled: false },
-  { name: 'Tr. Ø 60,3 x 4', kgPerM: 5.55, isRolled: false },
-  { name: 'Tr. Ø 60,3 x 5', kgPerM: 6.82, isRolled: false },
-  { name: 'Tr. Ø 88,9 x 4', kgPerM: 8.38, isRolled: false },
-  { name: 'Tr. Ø 114,3 x 5', kgPerM: 13.5, isRolled: false },
-  { name: 'Tr. Ø 219,1 x 5', kgPerM: 26.4, isRolled: false },
-  { name: 'Pl 20x2', kgPerM: 0.31, isRolled: false },
-  { name: 'Pl 40x5', kgPerM: 1.57, isRolled: false },
-  { name: 'Pl 50x8', kgPerM: 3.14, isRolled: false },
-  { name: 'Pl 80x10', kgPerM: 6.28, isRolled: false },
-  { name: 'Kulatina Ø 20', kgPerM: 2.47, isRolled: false },
-];
+function getProfileCategory(profileName) {
+  const p = String(profileName || '').trim();
+  if (/^(IPE|HEA|HEB|HEM|IPN|I\s*\d|H\s*\d)/i.test(p)) return 'I';
+  if (/^(UPN|UPE|U\s*\d|UE\s*\d)/i.test(p)) return 'U';
+  if (/^L\s*\d/i.test(p)) return 'L';
+  if (/^T\s*\d/i.test(p)) return 'T';
+  if (/^(KUL|KR\s*\d|KRUH)/i.test(p)) return 'ROUND';
+  if (/^(TR\.?|TRUBK|Ø)/i.test(p)) return 'TUBE';
+  if (
+    /^(JEKL|JAKL|TRH|RHS|SHS|J\s*\d)/i.test(p) ||
+    /^\d+(?:[.,]\d+)?\s*[x×]\s*\d+(?:[.,]\d+)?\s*[x×]\s*\d+/i.test(p)
+  ) {
+    return 'JEKL';
+  }
+  return 'FLAT';
+}
+
+function getProfileOrientations(profileName) {
+  return PROFILE_ORIENTATIONS[getProfileCategory(profileName)] || PROFILE_ORIENTATIONS.FLAT;
+}
+
+function resolveProfileOrient(profileName, currentOrient) {
+  const options = getProfileOrientations(profileName);
+  if (currentOrient && options.some((o) => o.id === currentOrient)) {
+    return currentOrient;
+  }
+  return options[0].id;
+}
+
+function getProfileOrientLabel(profileName, currentOrient) {
+  const options = getProfileOrientations(profileName);
+  const found = options.find((o) => o.id === currentOrient) || options[0];
+  return found ? found.label : '';
+}
+
+// Katalog běžných ocelových profilů (hmotnost v kg/m)
+const STEEL_PROFILES = {
+  'IPE 80': 6.0,
+  'IPE 100': 8.1,
+  'IPE 120': 10.4,
+  'IPE 140': 12.9,
+  'IPE 160': 15.8,
+  'IPE 180': 18.8,
+  'IPE 200': 22.4,
+  'IPE 220': 26.2,
+  'IPE 240': 30.7,
+  'IPE 270': 36.1,
+  'IPE 300': 42.2,
+  'IPE 330': 49.1,
+  'IPE 360': 57.1,
+  'IPE 400': 66.3,
+  'HEA 100': 16.7,
+  'HEA 120': 19.9,
+  'HEA 140': 24.7,
+  'HEA 160': 30.4,
+  'HEA 180': 35.5,
+  'HEA 200': 42.3,
+  'HEA 220': 50.5,
+  'HEA 240': 60.3,
+  'HEA 260': 68.2,
+  'HEA 280': 76.4,
+  'HEA 300': 88.3,
+  'HEB 100': 20.4,
+  'HEB 120': 26.7,
+  'HEB 140': 33.7,
+  'HEB 160': 42.6,
+  'HEB 180': 51.2,
+  'HEB 200': 61.3,
+  'HEB 220': 71.5,
+  'HEB 240': 83.2,
+  'HEB 260': 93.0,
+  'HEB 280': 103.0,
+  'HEB 300': 117.0,
+  'UPN 80': 8.64,
+  'UPN 100': 10.6,
+  'UPN 120': 13.4,
+  'UPN 140': 16.0,
+  'UPN 160': 18.8,
+  'UPN 180': 22.0,
+  'UPN 200': 25.3,
+  'UPN 220': 29.4,
+  'UPN 240': 33.2,
+  'UPE 100': 9.82,
+  'UPE 120': 12.1,
+  'UPE 140': 14.5,
+  'UPE 160': 17.0,
+  'UPE 180': 19.7,
+  'UPE 200': 22.8,
+  'L 30x30x3': 1.36,
+  'L 40x40x4': 2.42,
+  'L 50x50x5': 3.77,
+  'L 60x60x5': 4.57,
+  'L 60x60x6': 5.42,
+  'L 70x70x7': 7.38,
+  'L 80x80x8': 9.63,
+  'L 100x100x10': 15.0,
+  'Jekl 40x40x3': 3.45,
+  'Jekl 50x50x3': 4.39,
+  'Jekl 60x40x3': 4.39,
+  'Jekl 60x60x4': 6.97,
+  'Jekl 80x40x4': 6.97,
+  'Jekl 80x80x4': 9.48,
+  'Jekl 100x100x5': 14.7,
+  'Tr. Ø 48,3 x 3,2': 3.56,
+  'Tr. Ø 60,3 x 4': 5.55,
+  'Tr. Ø 76,1 x 4': 7.11,
+  'Tr. Ø 88,9 x 4': 8.38,
+  'Tr. Ø 114,3 x 4': 10.9,
+  'Tr. Ø 168,3 x 5': 20.1,
+  'Tr. Ø 219,1 x 5': 26.4,
+  'Tr. Ø 273 x 5': 33.05,
+  'Pl 20x2': 0.314,
+  'Pl 40x5': 1.57,
+  'Pl 50x5': 1.96,
+  'Pl 60x6': 2.83,
+  'Pl 100x10': 7.85,
+};
 
 const INITIAL_ITEMS = [
   {
@@ -146,8 +244,7 @@ const INITIAL_ITEMS = [
     position: '1',
     angleNote: '12° /',
     note: 'Zabrousit',
-    showHiddenEdge: true,
-    lOrient: 'up-back',
+    profileOrient: 'i-upright',
   },
   {
     id: 'item-2',
@@ -159,8 +256,7 @@ const INITIAL_ITEMS = [
     position: '2',
     angleNote: '30° /',
     note: '2× Ø 14 mm',
-    showHiddenEdge: false,
-    lOrient: 'up-back',
+    profileOrient: 'up-back',
   },
   {
     id: 'item-3',
@@ -172,8 +268,7 @@ const INITIAL_ITEMS = [
     position: '3',
     angleNote: '45° // 45°',
     note: 'Tlakové potrubí',
-    showHiddenEdge: false,
-    lOrient: 'up-back',
+    profileOrient: 'tube-axis',
   },
   {
     id: 'item-4',
@@ -185,8 +280,7 @@ const INITIAL_ITEMS = [
     position: '4',
     angleNote: '',
     note: '22× Ø 10, 4× Ø 14',
-    showHiddenEdge: false,
-    lOrient: 'up-back',
+    profileOrient: 'flat-solid',
   },
 ];
 
@@ -196,11 +290,124 @@ const PRODUCTION_API_URL = 'https://rikvan-app.vercel.app/api/analyze';
 // 2. POMOCNÉ FUNKCE (VÁHA, PROFILY, GEOMETRIE ÚHLŮ, PDF MOTOR, EXCEL, DXF)
 // ============================================================================
 
-function isLProfile(profileName) {
-  return /^L\s*\d/i.test(String(profileName || '').trim());
+function toNum(val, fallback = 0) {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
+  const cleaned = String(val ?? '')
+    .replace(/\s+/g, '')
+    .replace(',', '.');
+  const parsed = parseFloat(cleaned);
+  return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function getAngleGeometry(angleNote, profile = '', lOrient = 'up-back', showHiddenEdge = false) {
+function formatNum(num, decimals = 1) {
+  const n = Number.isFinite(num) ? num : 0;
+  return n.toLocaleString('cs-CZ', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+}
+
+function formatMoney(num) {
+  const n = Math.round(Number.isFinite(num) ? num : 0);
+  return `${n.toLocaleString('cs-CZ')} Kč`;
+}
+
+function sanitizeFilenamePart(str) {
+  const cleaned = String(str || '')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || 'Neuvedena_zakazka';
+}
+
+function detectMaterialId(raw) {
+  const s = String(raw || '').toUpperCase();
+  if (/(355|S355|1\.0577)/.test(s)) return 'S355J2';
+  if (/(P235|P265|KOTL|1\.0345|11353|11416)/.test(s)) return 'P235GH';
+  if (/(1\.48|ŽÁR|ZARU|310S|309)/.test(s)) return 'ZARUVZDORNA';
+  if (/(NEREZ|1\.43|1\.44|1\.45|304|316|AISI|INOX|EN10216-5)/.test(s)) return 'NEREZ';
+  return 'S235JR';
+}
+
+function profileGetsAllowance(profileName, materialId) {
+  const mat = MATERIAL_MAP[materialId] || MATERIAL_MAP.S235JR;
+  if (!mat.allowsExtra) return false;
+  const cat = getProfileCategory(profileName);
+  if (cat === 'TUBE') return false;
+  return true;
+}
+
+function estimateKgPerMeter(profileName, materialId = 'S235JR') {
+  const raw = String(profileName || '').trim();
+  const densityFactor = materialId === 'NEREZ' || materialId === 'ZARUVZDORNA' ? 7.95 / 7.85 : 1.0;
+
+  // 1) Přesná shoda v katalogu
+  const directKey = Object.keys(STEEL_PROFILES).find(
+    (k) => k.toLowerCase().replace(/\s+/g, '') === raw.toLowerCase().replace(/\s+/g, '')
+  );
+  if (directKey) return STEEL_PROFILES[directKey] * densityFactor;
+
+  const normalized = raw.replace(/,/g, '.').replace(/×/g, 'x');
+  const density = materialId === 'NEREZ' || materialId === 'ZARUVZDORNA' ? 0.00795 : 0.00785; // kg / (mm^2 * m)
+
+  // 2) Trubka: Tr. Ø 273 x 5 nebo Ø60.3x4
+  const tubeMatch = normalized.match(/(?:TR\.?|TRUBK\w*|Ø)\s*Ø?\s*(\d+(?:\.\d+)?)\s*[x/]\s*(\d+(?:\.\d+)?)/i);
+  if (tubeMatch) {
+    const d = parseFloat(tubeMatch[1]);
+    const t = parseFloat(tubeMatch[2]);
+    if (d > t && t > 0) {
+      const areaMm2 = Math.PI * (d - t) * t;
+      return areaMm2 * density;
+    }
+  }
+
+  // 3) Kulatina: Kul. Ø 20
+  const roundMatch = normalized.match(/(?:KUL\.?|KR\.?|KRUH)\s*Ø?\s*(\d+(?:\.\d+)?)/i);
+  if (roundMatch) {
+    const d = parseFloat(roundMatch[1]);
+    return (Math.PI * (d * d)) / 4 * density;
+  }
+
+  // 4) L-profil: L 60x60x5 nebo L 80x40x6
+  const lMatch = normalized.match(/^L\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)/i);
+  if (lMatch) {
+    const a = parseFloat(lMatch[1]);
+    const b = parseFloat(lMatch[2]);
+    const t = parseFloat(lMatch[3]);
+    const areaMm2 = (a + b - t) * t;
+    return areaMm2 * density;
+  }
+
+  // 5) Jekl (dutý profil): Jekl 60x40x3 nebo 80x80x4
+  const jeklMatch = normalized.match(
+    /(?:JEKL|JAKL|TRH|RHS|SHS|J)?\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)/i
+  );
+  if (jeklMatch && !/^L/i.test(normalized)) {
+    const a = parseFloat(jeklMatch[1]);
+    const b = parseFloat(jeklMatch[2]);
+    const t = parseFloat(jeklMatch[3]);
+    if (a > 2 * t && b > 2 * t) {
+      const areaMm2 = a * b - (a - 2 * t) * (b - 2 * t);
+      return areaMm2 * density * 0.96; // zaoblení rohů
+    }
+  }
+
+  // 6) Pásovina / Plochá ocel: Pl 20x2 nebo 50x5
+  const flatMatch = normalized.match(/(?:PL\.?|PÁS\w*|FL)?\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)/i);
+  if (flatMatch) {
+    const w = parseFloat(flatMatch[1]);
+    const t = parseFloat(flatMatch[2]);
+    return w * t * density;
+  }
+
+  // Záložní rozumný odhad
+  return 10.0 * densityFactor;
+}
+
+function getAngleGeometry(angleNote, profile = '', profileOrient = '') {
   const txt = String(angleNote || '').trim();
   if (!txt) return null;
 
@@ -245,25 +452,97 @@ function getAngleGeometry(angleNote, profile = '', lOrient = 'up-back', showHidd
 
   const hasLeftCut = topLeft !== botLeft;
   const hasRightCut = topRight !== botRight;
-  const isL = isLProfile(profile);
 
-  let innerEdge = null;
-  if (isL) {
-    const ori = lOrient || 'up-back';
-    const isUp = ori.startsWith('up');
-    const isBack = ori.endsWith('back');
-    const y = isBack ? 7 : 17;
-    const x1 = isBack ? Math.max(topLeft, 6) : Math.max(botLeft, 6);
-    const x2 = isBack ? Math.min(topRight, 72) : Math.min(botRight, 72);
-    innerEdge = { x1, y1: y, x2, y2: y, dashed: !isUp };
-  } else if (showHiddenEdge) {
-    innerEdge = {
-      x1: Math.max(topLeft, botLeft) + 2,
-      y1: 12,
-      x2: Math.min(topRight, botRight) - 2,
-      y2: 12,
-      dashed: true,
-    };
+  // Přesné napojení vnitřních čar na šikmo řezaná čela (lineární interpolace)
+  const makeLine = (y, style, extend = 0) => {
+    const t = (y - 3) / (21 - 3);
+    const x1 = topLeft + (botLeft - topLeft) * t - extend;
+    const x2 = topRight + (botRight - topRight) * t + extend;
+    return { x1, y1: y, x2, y2: y, style };
+  };
+
+  const orient = resolveProfileOrient(profile, profileOrient);
+  const lines = [];
+
+  switch (orient) {
+    // I / IPE / HEA / HEB: nastojato -> obě vnější hrany příruby + skrytá stojina uprostřed (2 čárkované čáry)
+    case 'i-upright':
+      lines.push(makeLine(10, 'dashed'));
+      lines.push(makeLine(14, 'dashed'));
+      break;
+    // I / IPE / HEA / HEB: naležato -> viditelné vnitřní hrany obou přírub podél krajů (2 plné čáry)
+    case 'i-flat':
+      lines.push(makeLine(6.5, 'solid'));
+      lines.push(makeLine(17.5, 'solid'));
+      break;
+
+    // U / UPN / UPE
+    case 'u-up':
+      lines.push(makeLine(6.5, 'solid'));
+      lines.push(makeLine(17.5, 'solid'));
+      break;
+    case 'u-down':
+      lines.push(makeLine(6.5, 'dashed'));
+      lines.push(makeLine(17.5, 'dashed'));
+      break;
+    case 'u-back':
+      lines.push(makeLine(6.5, 'dashed'));
+      break;
+    case 'u-front':
+      lines.push(makeLine(17.5, 'dashed'));
+      break;
+
+    // L-profil (úhelník)
+    case 'up-back':
+      lines.push(makeLine(6.5, 'solid'));
+      break;
+    case 'up-front':
+      lines.push(makeLine(17.5, 'solid'));
+      break;
+    case 'down-back':
+      lines.push(makeLine(6.5, 'dashed'));
+      break;
+    case 'down-front':
+      lines.push(makeLine(17.5, 'dashed'));
+      break;
+
+    // T-profil
+    case 't-down':
+      lines.push(makeLine(10, 'dashed'));
+      lines.push(makeLine(14, 'dashed'));
+      break;
+    case 't-up':
+      lines.push(makeLine(10, 'solid'));
+      lines.push(makeLine(14, 'solid'));
+      break;
+
+    // Jekl (dutý profil): skryté vnitřní stěny podél obou krajů
+    case 'jekl-hollow':
+      lines.push(makeLine(6.5, 'dashed'));
+      lines.push(makeLine(17.5, 'dashed'));
+      break;
+    case 'jekl-simple':
+      break;
+
+    // Trubka: čerchovaná osa souměrnosti (+ volitelně skryté vnitřní stěny)
+    case 'tube-axis':
+      lines.push(makeLine(12, 'dashdot', 2.5));
+      break;
+    case 'tube-hollow':
+      lines.push(makeLine(6.5, 'dashed'));
+      lines.push(makeLine(12, 'dashdot', 2.5));
+      lines.push(makeLine(17.5, 'dashed'));
+      break;
+
+    // Kulatina: plný válec s čerchovanou osou souměrnosti
+    case 'round-axis':
+      lines.push(makeLine(12, 'dashdot', 2.5));
+      break;
+
+    // Pásovina / hranol: čistý vnější obrys bez vnitřních čar
+    case 'flat-solid':
+    default:
+      break;
   }
 
   return {
@@ -273,61 +552,35 @@ function getAngleGeometry(angleNote, profile = '', lOrient = 'up-back', showHidd
     botRight,
     hasLeftCut,
     hasRightCut,
-    innerEdge,
+    lines,
   };
 }
 
-// Výpočet optimální velikosti písma a řádků pro plné využití A4 a vysokou čitelnost (60+)
-function computeOptimalWorkshopLayout(rowCount, orientation) {
-  const isLandscape = orientation === 'landscape';
-  // Dostupná svislá výška pro datové řádky na 1 listu A4 (po odečtení okrajů, hlavičky a patičky)
-  const safeAvailH = isLandscape ? 171 : 257;
-  const count = Math.max(1, rowCount);
-
-  // Minimální pohodlná velikost písma pro 60letého pracovníka v dílně
-  const minReadableFont = isLandscape ? 10.0 : 9.4;
-  const maxFont = isLandscape ? 12.0 : 11.5;
-  const minPadV = 0.85;
-  const maxPadV = 2.4;
-
-  // Zkusíme, zda se všechny řádky vejdou pohodlně na 1 plný list A4 bez zmenšení pod čitelnou mez
-  const rowHeightAtMin = minReadableFont * 0.3528 * 1.15 + minPadV * 2;
-  const maxRowsPerSinglePage = Math.floor(safeAvailH / rowHeightAtMin);
-
-  if (count <= maxRowsPerSinglePage) {
-    // Vejde se na 1 list – roztáhneme písmo a mezery tak, aby zaplnilo celou plochu papíru
-    const targetRowH = Math.min(10.5, safeAvailH / count);
-    // Z cílové výšky řádku určíme optimální písmo (co největší čitelné) + vyvážené odsazení
-    let fontSize = Math.min(
-      maxFont,
-      Math.max(minReadableFont, (targetRowH - 1.7) / (0.3528 * 1.15))
-    );
-    fontSize = Math.floor(fontSize * 10) / 10;
-    const textH = fontSize * 0.3528 * 1.15;
-    const padV = Math.max(minPadV, Math.min(maxPadV, (targetRowH - textH) / 2));
-    return { fontSize, padV, fitsOnePage: true };
-  }
-
-  // Při velmi velkém počtu řádků nesnižujeme čitelnost pod komfortní velikost – rozdělíme čistě na 2+ listy
-  const fontSize = isLandscape ? 10.5 : 10.0;
-  const padV = isLandscape ? 1.25 : 1.15;
-  return { fontSize, padV, fitsOnePage: false };
-}
-
-function hexToRgb(hex) {
-  const clean = String(hex || '#94a3b8').replace('#', '');
-  if (clean.length !== 6) return [148, 163, 184];
-  return [
-    parseInt(clean.slice(0, 2), 16),
-    parseInt(clean.slice(2, 4), 16),
-    parseInt(clean.slice(4, 6), 16),
-  ];
+function loadExternalScript(src, globalCheck) {
+  return new Promise((resolve, reject) => {
+    if (globalCheck && globalCheck()) {
+      resolve();
+      return;
+    }
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      existing.addEventListener('load', () => resolve());
+      existing.addEventListener('error', () => reject(new Error(`Nelze načíst knihovnu ${src}`)));
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error(`Nelze načíst knihovnu ${src}`));
+    document.head.appendChild(script);
+  });
 }
 
 function arrayBufferToBase64(buffer) {
   const bytes = new Uint8Array(buffer);
   let binary = '';
-  const chunkSize = 8192;
+  const chunkSize = 0x8000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
     binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
   }
@@ -335,216 +588,69 @@ function arrayBufferToBase64(buffer) {
 }
 
 function stripDiacriticsFallback(str) {
-  return String(str ?? '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+  return String(str || '')
     .replace(/Ø/g, 'D')
+    .replace(/°/g, ' deg')
     .replace(/×/g, 'x')
-    .replace(/[–—]/g, '-')
-    .replace(/°/g, ' deg');
+    .replace(/–|—/g, '-')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
 }
 
-function loadExternalScript(src) {
+let cachedPdfFonts = null;
+
+async function ensurePdfLibrariesAndFonts() {
+  await loadExternalScript(
+    'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
+    () => Boolean(window.jspdf && window.jspdf.jsPDF)
+  );
+  await loadExternalScript(
+    'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js',
+    () => Boolean(window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API && window.jspdf.jsPDF.API.autoTable)
+  );
+
+  if (!cachedPdfFonts) {
+    try {
+      const [regRes, boldRes] = await Promise.all([
+        fetch('https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans.ttf'),
+        fetch('https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans-Bold.ttf'),
+      ]);
+      if (regRes.ok && boldRes.ok) {
+        const [regBuf, boldBuf] = await Promise.all([regRes.arrayBuffer(), boldRes.arrayBuffer()]);
+        cachedPdfFonts = {
+          regular: arrayBufferToBase64(regBuf),
+          bold: arrayBufferToBase64(boldBuf),
+        };
+      }
+    } catch {
+      cachedPdfFonts = null;
+    }
+  }
+  return { jsPDF: window.jspdf.jsPDF, fonts: cachedPdfFonts };
+}
+
+function compressImageFileToBase64(file) {
   return new Promise((resolve, reject) => {
-    const existing = document.querySelector(`script[src="${src}"]`);
-    if (existing && existing.dataset.loaded === '1') {
-      resolve();
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    if (['dng', 'raw', 'cr2', 'nef', 'arw', 'heic', 'heif'].includes(ext)) {
+      reject(
+        new Error(
+          `Soubor „${file.name}“ nelze v prohlížeči otevřít jako obrázek (zkuste JPG nebo PNG místo RAW/HEIC).`
+        )
+      );
       return;
     }
-    const script = document.createElement('script');
-    script.src = src;
-    script.async = true;
-    script.onload = () => {
-      script.dataset.loaded = '1';
-      resolve();
-    };
-    script.onerror = () => reject(new Error(`Nepodařilo se načíst knihovnu (${src}).`));
-    document.head.appendChild(script);
-  });
-}
 
-let pdfEnginePromise = null;
-function loadPdfEngine() {
-  if (!pdfEnginePromise) {
-    pdfEnginePromise = (async () => {
-      if (!window.jspdf?.jsPDF) {
-        await loadExternalScript(
-          'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'
-        );
-      }
-      const jsPDF = window.jspdf?.jsPDF;
-      if (!jsPDF) {
-        throw new Error('Knihovna pro generování PDF se nenačetla.');
-      }
-      if (!jsPDF.API?.autoTable) {
-        await loadExternalScript(
-          'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.4/jspdf.plugin.autotable.min.js'
-        );
-      }
-
-      let fontRegular = null;
-      let fontBold = null;
-
-      try {
-        if (!window.pdfMake?.vfs?.['Roboto-Regular.ttf']) {
-          await loadExternalScript(
-            'https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js'
-          );
-        }
-        if (window.pdfMake?.vfs?.['Roboto-Regular.ttf']) {
-          fontRegular = window.pdfMake.vfs['Roboto-Regular.ttf'];
-          fontBold =
-            window.pdfMake.vfs['Roboto-Medium.ttf'] || window.pdfMake.vfs['Roboto-Regular.ttf'];
-        }
-      } catch {
-        // Záložní zdroj fontu
-      }
-
-      if (!fontRegular) {
-        try {
-          const [regRes, boldRes] = await Promise.all([
-            fetch('https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans.ttf'),
-            fetch('https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans-Bold.ttf'),
-          ]);
-          if (regRes.ok) {
-            fontRegular = arrayBufferToBase64(await regRes.arrayBuffer());
-            fontBold = boldRes.ok
-              ? arrayBufferToBase64(await boldRes.arrayBuffer())
-              : fontRegular;
-          }
-        } catch {
-          // Offline nouzový režim
-        }
-      }
-
-      return { jsPDF, fontRegular, fontBold };
-    })().catch((err) => {
-      pdfEnginePromise = null;
-      throw err;
-    });
-  }
-  return pdfEnginePromise;
-}
-
-function sanitizeNumericInput(raw, allowDecimal = false) {
-  let cleaned = String(raw ?? '').replace(',', '.');
-  cleaned = allowDecimal
-    ? cleaned.replace(/[^0-9.]/g, '')
-    : cleaned.replace(/[^0-9]/g, '');
-
-  if (allowDecimal) {
-    const parts = cleaned.split('.');
-    if (parts.length > 2) {
-      cleaned = parts[0] + '.' + parts.slice(1).join('');
-    }
-  }
-
-  if (cleaned.length > 1 && cleaned.startsWith('0') && !cleaned.startsWith('0.')) {
-    cleaned = cleaned.replace(/^0+/, '') || '0';
-  }
-  return cleaned;
-}
-
-function toNum(val, fallback = 0) {
-  const cleaned = String(val ?? '')
-    .replace(/\s+/g, '')
-    .replace(',', '.')
-    .replace(/mm$/i, '');
-  const n = parseFloat(cleaned);
-  return Number.isFinite(n) ? n : fallback;
-}
-
-function formatKgCz(val) {
-  return Number(val || 0)
-    .toFixed(1)
-    .replace('.', ',');
-}
-
-function getProfileWeightPerM(profileName, materialId = 'S235JR') {
-  const exact = STEEL_PROFILES.find(
-    (p) => p.name.toLowerCase() === String(profileName || '').trim().toLowerCase()
-  );
-  const densityFactor = materialId === 'HLINIK' ? 2.7 / 7.85 : 1;
-  if (exact) return Number((exact.kgPerM * densityFactor).toFixed(2));
-
-  const s = String(profileName || '').replace(/,/g, '.');
-  const tubeMatch = s.match(/(?:tr\.?|ø|d)\s*(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)/i);
-  if (tubeMatch) {
-    const d = parseFloat(tubeMatch[1]);
-    const t = parseFloat(tubeMatch[2]);
-    if (d > t && t > 0) {
-      return Number(((d - t) * t * 0.0246615 * densityFactor).toFixed(2));
-    }
-  }
-  const flatMatch = s.match(/pl\.?\s*(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)/i);
-  if (flatMatch) {
-    const w = parseFloat(flatMatch[1]);
-    const t = parseFloat(flatMatch[2]);
-    return Number((w * t * 0.00785 * densityFactor).toFixed(2));
-  }
-  const angleMatch = s.match(
-    /^L\s*(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)/i
-  );
-  if (angleMatch) {
-    const a = parseFloat(angleMatch[1]);
-    const b = parseFloat(angleMatch[2]);
-    const t = parseFloat(angleMatch[3]);
-    return Number(((a + b - t) * t * 0.00785 * densityFactor).toFixed(2));
-  }
-  const jeklMatch = s.match(/(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)/i);
-  if (jeklMatch) {
-    const a = parseFloat(jeklMatch[1]);
-    const b = parseFloat(jeklMatch[2]);
-    const t = parseFloat(jeklMatch[3]);
-    const areaMm2 = 2 * t * (a + b - 2 * t);
-    return Number((areaMm2 * 0.00785 * densityFactor).toFixed(2));
-  }
-  return Number((10.0 * densityFactor).toFixed(2));
-}
-
-function profileGetsAllowance(profileName, materialId) {
-  const mat = MATERIAL_MAP[materialId];
-  if (mat && !mat.allowsExtra) return false;
-  const p = String(profileName || '').trim().toUpperCase();
-  if (/^(TR\.?|PL\.?|JEKL|KUL|HRAN|Ø)/.test(p)) return false;
-  const cat = STEEL_PROFILES.find((item) => item.name.toUpperCase() === p);
-  if (cat) return cat.isRolled;
-  return /^(IPE|HEA|HEB|HEM|UPN|UPE|L\s)/.test(p);
-}
-
-function resolveAnalyzeEndpoint() {
-  if (typeof window === 'undefined') {
-    return { url: PRODUCTION_API_URL, isPreviewSandbox: true };
-  }
-  const { protocol, origin, hostname } = window.location;
-  const isNormalHttp = /^https?:$/i.test(protocol) && origin && origin !== 'null';
-  const isSandboxHost =
-    !isNormalHttp ||
-    hostname.includes('google.com') ||
-    hostname.includes('googleusercontent.com') ||
-    hostname.includes('scf.usercontent.goog');
-
-  if (isSandboxHost) {
-    return { url: PRODUCTION_API_URL, isPreviewSandbox: true };
-  }
-  return { url: `${origin}/api/analyze`, isPreviewSandbox: false };
-}
-
-function compressImageToBase64(file, maxDim = 1600, quality = 0.82) {
-  return new Promise((resolve, reject) => {
-    const objectUrl = URL.createObjectURL(file);
+    const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
       try {
+        const maxDim = 1900;
         let { width, height } = img;
         if (width > maxDim || height > maxDim) {
-          if (width >= height) {
-            height = Math.round((height * maxDim) / width);
-            width = maxDim;
-          } else {
-            width = Math.round((width * maxDim) / height);
-            height = maxDim;
-          }
+          const ratio = Math.min(maxDim / width, maxDim / height);
+          width = Math.round(width * ratio);
+          height = Math.round(height * ratio);
         }
         const canvas = document.createElement('canvas');
         canvas.width = width;
@@ -553,97 +659,57 @@ function compressImageToBase64(file, maxDim = 1600, quality = 0.82) {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', quality);
-        URL.revokeObjectURL(objectUrl);
-        resolve(dataUrl.split(',')[1]);
-      } catch {
-        URL.revokeObjectURL(objectUrl);
-        reject(new Error('Obrázek se nepodařilo zpracovat. Zkuste běžný formát JPG nebo PNG.'));
+        URL.revokeObjectURL(url);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+        const base64 = dataUrl.split(',')[1];
+        resolve({ base64, mimeType: 'image/jpeg' });
+      } catch (err) {
+        URL.revokeObjectURL(url);
+        reject(err);
       }
     };
     img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
+      URL.revokeObjectURL(url);
       reject(
         new Error(
           `Soubor „${file.name}“ nelze v prohlížeči otevřít jako obrázek (zkuste JPG nebo PNG místo RAW/HEIC).`
         )
       );
     };
-    img.src = objectUrl;
+    img.src = url;
   });
 }
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Nepodařilo se načíst soubor ze zařízení.'));
     reader.onload = () => {
-      const res = String(reader.result || '');
-      resolve(res.includes(',') ? res.split(',')[1] : res);
+      const result = String(reader.result || '');
+      const base64 = result.includes(',') ? result.split(',')[1] : result;
+      resolve(base64);
     };
+    reader.onerror = () => reject(new Error(`Nepodařilo se načíst soubor „${file.name}“. `));
     reader.readAsDataURL(file);
   });
 }
 
-let sheetJsPromise = null;
-function loadSheetJs() {
-  if (typeof window !== 'undefined' && window.XLSX) {
-    return Promise.resolve(window.XLSX);
-  }
-  if (!sheetJsPromise) {
-    sheetJsPromise = loadExternalScript(
-      'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js'
-    ).then(() => {
-      if (window.XLSX) return window.XLSX;
-      throw new Error('Knihovna pro čtení Excelu se nenačetla správně.');
-    });
-  }
-  return sheetJsPromise;
+function downloadFile(filename, content, mimeType) {
+  const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function readTextSmart(file) {
-  const buf = await file.arrayBuffer();
-  const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(buf);
-  if (utf8.includes('\uFFFD')) {
-    try {
-      return new TextDecoder('windows-1250').decode(buf);
-    } catch {
-      return utf8;
-    }
-  }
-  return utf8;
-}
+function parseExcelRowsToItems(matrix) {
+  if (!Array.isArray(matrix) || matrix.length === 0) return [];
 
-function detectMaterialId(rawMat) {
-  const s = String(rawMat || '').toUpperCase().replace(/\s+/g, '');
-  if (s.includes('355')) return 'S355J2';
-  if (s.includes('P235') || s.includes('P265') || s.includes('TLAK')) return 'P235GH';
-  if (
-    s.includes('1.4301') ||
-    s.includes('1,4301') ||
-    s.includes('1.4404') ||
-    s.includes('1,4404') ||
-    s.includes('1.4571') ||
-    s.includes('1,4571') ||
-    s.includes('NEREZ') ||
-    s.includes('304') ||
-    s.includes('316')
-  ) {
-    return 'NEREZ';
-  }
-  if (s.includes('1.48') || s.includes('1,48') || s.includes('ZARU') || s.includes('ŽÁRU')) {
-    return 'ZARUVZDORNA';
-  }
-  if (s.includes('AL') || s.includes('HLIN') || s.includes('6060') || s.includes('6082')) {
-    return 'HLINIK';
-  }
-  return 'S235JR';
-}
-
-function parseTabularRows(rows) {
-  if (!Array.isArray(rows) || rows.length === 0) return [];
-
-  let headerRowIdx = -1;
+  let headerRowIdx = 0;
   let colMap = {
     length: -1,
     qty: -1,
@@ -651,109 +717,74 @@ function parseTabularRows(rows) {
     material: -1,
     drawing: -1,
     position: -1,
-    angle: -1,
+    angleNote: -1,
     note: -1,
   };
 
-  const scanLimit = Math.min(rows.length, 10);
-  for (let r = 0; r < scanLimit; r++) {
-    const cells = (rows[r] || []).map((c) => String(c ?? '').trim().toLowerCase());
-    const found = { ...colMap };
-    cells.forEach((cell, idx) => {
+  for (let r = 0; r < Math.min(matrix.length, 15); r++) {
+    const row = matrix[r] || [];
+    const normalized = row.map((c) =>
+      String(c || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+    );
+    const candidate = { ...colMap };
+    normalized.forEach((cell, idx) => {
       if (!cell) return;
-      if (found.length === -1 && /(d[eé]lk|length|rozm[eě]r|^l$|\(mm\)|l\s*max)/i.test(cell)) {
-        found.length = idx;
-      } else if (found.qty === -1 && /(po[cč]et|^ks$|kus|qty|mno[zž]stv)/i.test(cell)) {
-        found.qty = idx;
-      } else if (
-        found.profile === -1 &&
-        /(profil|pr[uů][rř]ez|materi[aá]l\s*\/\s*profil|polo[zž]ka\s*mat)/i.test(cell)
-      ) {
-        found.profile = idx;
-      } else if (found.material === -1 && /(jakost|^mat\.?$|ocel|t[rř][ií]da)/i.test(cell)) {
-        found.material = idx;
-      } else if (found.drawing === -1 && /(v[yý]kres|drawing|^v[yý]k\.?$)/i.test(cell)) {
-        found.drawing = idx;
-      } else if (found.position === -1 && /(pozic|^pol\.?$|^pos\.?$)/i.test(cell)) {
-        found.position = idx;
-      } else if (found.angle === -1 && /([uú]hel|detail|sklon|vrt[aá]n)/i.test(cell)) {
-        found.angle = idx;
-      } else if (found.note === -1 && /(pozn[aá]mk|note|popis)/i.test(cell)) {
-        found.note = idx;
-      }
+      if (candidate.length < 0 && /(delka|length|rozmer|mm|l\s*\()/.test(cell)) candidate.length = idx;
+      else if (candidate.qty < 0 && /(pocet|kus|ks|qty|mnozstvi)/.test(cell)) candidate.qty = idx;
+      else if (candidate.profile < 0 && /(profil|polozka|nazev|rozmer profilu|dimenze|trubk)/.test(cell))
+        candidate.profile = idx;
+      else if (candidate.material < 0 && /(material|jakost|ocel|mat\.?)/.test(cell)) candidate.material = idx;
+      else if (candidate.drawing < 0 && /(vykres|vyk\.?|drawing)/.test(cell)) candidate.drawing = idx;
+      else if (candidate.position < 0 && /(pozice|pol\.?|pos\.?)/.test(cell)) candidate.position = idx;
+      else if (candidate.angleNote < 0 && /(uhel|rez|detail|angle)/.test(cell)) candidate.angleNote = idx;
+      else if (candidate.note < 0 && /(poznamk|norma|note|operace)/.test(cell)) candidate.note = idx;
     });
 
-    if (found.length !== -1 || (found.profile !== -1 && found.qty !== -1)) {
-      headerRowIdx = r;
-      colMap = found;
+    if (candidate.length >= 0 || candidate.profile >= 0) {
+      colMap = candidate;
+      headerRowIdx = r + 1;
       break;
     }
   }
 
-  const startIdx = headerRowIdx >= 0 ? headerRowIdx + 1 : 0;
   const parsed = [];
+  for (let r = headerRowIdx; r < matrix.length; r++) {
+    const row = matrix[r];
+    if (!Array.isArray(row) || row.every((c) => String(c ?? '').trim() === '')) continue;
 
-  for (let r = startIdx; r < rows.length; r++) {
-    const rawRow = (rows[r] || []).map((c) => String(c ?? '').trim());
-    if (rawRow.every((c) => !c)) continue;
+    let length = colMap.length >= 0 ? toNum(row[colMap.length], 0) : 0;
+    let qty = colMap.qty >= 0 ? Math.max(1, Math.round(toNum(row[colMap.qty], 1))) : 1;
+    let profile = colMap.profile >= 0 ? String(row[colMap.profile] ?? '') : '';
+    let materialRaw = colMap.material >= 0 ? String(row[colMap.material] ?? '') : '';
+    let drawing = colMap.drawing >= 0 ? String(row[colMap.drawing] ?? '') : '';
+    let position = colMap.position >= 0 ? String(row[colMap.position] ?? '') : '';
+    let angleNote = colMap.angleNote >= 0 ? String(row[colMap.angleNote] ?? '') : '';
+    let note = colMap.note >= 0 ? String(row[colMap.note] ?? '') : '';
 
-    let length = 0;
-    let qty = 1;
-    let profile = '';
-    let materialRaw = '';
-    let drawing = colMap.drawing >= 0 ? rawRow[colMap.drawing] || '' : '';
-    let position = colMap.position >= 0 ? rawRow[colMap.position] || '' : '';
-    let angleNote = colMap.angle >= 0 ? rawRow[colMap.angle] || '' : '';
-    let note = colMap.note >= 0 ? rawRow[colMap.note] || '' : '';
-
-    if (colMap.profile >= 0) profile = rawRow[colMap.profile] || '';
-    if (colMap.material >= 0) materialRaw = rawRow[colMap.material] || '';
-
-    const combinedCell = rawRow.find((c) => /-\s*\d{2,5}\s*$/.test(c));
-    if (colMap.length >= 0 && rawRow[colMap.length]) {
-      length = Math.round(toNum(rawRow[colMap.length], 0));
-    } else if (combinedCell) {
-      const m = combinedCell.match(/^(.*?)-\s*(\d{2,5})\s*$/);
-      if (m) {
-        if (!profile) profile = m[1].trim();
-        length = Math.round(toNum(m[2], 0));
+    // Fallback pro bezhlavičkové tabulky
+    if (colMap.length < 0) {
+      const nums = row.map((c) => toNum(c, 0)).filter((n) => n > 0);
+      if (nums.length >= 1) {
+        length = Math.max(...nums);
+        const small = nums.find((n) => n !== length && n <= 200);
+        if (small) qty = Math.round(small);
       }
+      const textCell = row.find((c) =>
+        /(IPE|HEA|HEB|UPN|UPE|JEKL|TR\.?|Ø|L\s*\d|PL\s*\d)/i.test(String(c || ''))
+      );
+      if (textCell) profile = String(textCell);
     }
 
-    if (length <= 0) {
-      const nums = rawRow.map((c) => toNum(c, NaN));
-      const lenIdx = nums.findIndex((n) => n >= 30 && n <= 20000);
-      if (lenIdx !== -1) {
-        length = Math.round(nums[lenIdx]);
-        if (colMap.qty === -1) {
-          const guessedQty = nums.find(
-            (n, i) => i !== lenIdx && n >= 1 && n <= 1000 && Number.isInteger(n)
-          );
-          if (guessedQty) qty = guessedQty;
-        }
-      }
-    }
-
-    if (colMap.qty >= 0 && rawRow[colMap.qty]) {
-      const q = Math.round(toNum(rawRow[colMap.qty], 1));
-      if (q > 0) qty = q;
-    }
-
-    if (!profile) {
-      profile =
-        rawRow.find((c) =>
-          /(IPE|HEA|HEB|HEM|UPN|UPE|JEKL|TR\.|PL\.?\s*\d|L\s*\d|Ø\s*\d|KUL)/i.test(c)
-        ) || 'IPE 140';
-    }
-    if (!materialRaw) {
-      materialRaw =
-        rawRow.find((c) => /(S235|S355|P235|P265|1[.,]4\d{3}|NEREZ|HLIN)/i.test(c)) || 'S235JR';
-    }
+    if (!profile.trim()) profile = 'IPE 140';
 
     if (length >= 20 && length <= 25000 && qty > 0) {
       parsed.push({
         id: `xls-${Date.now()}-${r}-${Math.random().toString(36).slice(2, 5)}`,
-        length: String(length),
+        length: String(Math.round(length)),
         qty: String(qty),
         profile: profile.trim(),
         material: detectMaterialId(materialRaw),
@@ -761,8 +792,7 @@ function parseTabularRows(rows) {
         position: position.trim() || String(parsed.length + 1),
         angleNote: angleNote.trim(),
         note: note.trim(),
-        showHiddenEdge: false,
-        lOrient: 'up-back',
+        profileOrient: resolveProfileOrient(profile.trim(), ''),
       });
     }
   }
@@ -770,28 +800,31 @@ function parseTabularRows(rows) {
   return parsed;
 }
 
-// ============================================================================
-// 3. OPTIMALIZAČNÍ MOTOR ŘEZÁNÍ (1D BIN PACKING)
-// ============================================================================
+// 1D řezný optimalizátor (First-Fit Decreasing)
+function optimizeBarsForGroup(groupItems, barLengthMm, settings) {
+  const kerf = Math.max(0, toNum(settings.kerf, 2));
+  const trim = Math.max(0, toNum(settings.trim, 50));
+  const extra = Math.max(0, toNum(settings.extra, 100));
+  const clamp = Math.max(0, toNum(settings.clamp, 80));
+  const stockMin = Math.max(0, toNum(settings.stockMin, 1000));
+  const enforceClamp = Boolean(settings.enforceClamp);
+  const addReserve = Boolean(settings.addReserve);
 
-function optimizeGroupBars({
-  items,
-  barLengthMm,
-  kerfMm,
-  trimMm,
-  clampMm,
-  guardClamp,
-  addReserve,
-  stockMinMm,
-}) {
+  const sample = groupItems[0];
+  const getsExtra = profileGetsAllowance(sample.profile, sample.material);
+  const actualBarLen = barLengthMm + (getsExtra ? extra : 0);
+  const usableStart = actualBarLen - trim - (enforceClamp ? clamp : 0);
+
   const cuts = [];
   let maxLenItem = null;
+  let maxLenVal = 0;
 
-  items.forEach((item) => {
+  groupItems.forEach((item) => {
     const len = toNum(item.length, 0);
-    const qty = Math.max(0, Math.floor(toNum(item.qty, 0)));
+    const qty = Math.max(0, Math.round(toNum(item.qty, 0)));
     if (len <= 0 || qty <= 0) return;
-    if (!maxLenItem || len > toNum(maxLenItem.length, 0)) {
+    if (len > maxLenVal) {
+      maxLenVal = len;
       maxLenItem = item;
     }
     for (let i = 0; i < qty; i++) {
@@ -801,8 +834,7 @@ function optimizeGroupBars({
         position: item.position || '',
         angleNote: item.angleNote || '',
         note: item.note || '',
-        showHiddenEdge: Boolean(item.showHiddenEdge),
-        lOrient: item.lOrient || 'up-back',
+        profileOrient: resolveProfileOrient(item.profile, item.profileOrient),
       });
     }
   });
@@ -814,105 +846,97 @@ function optimizeGroupBars({
       position: 'REZ',
       angleNote: maxLenItem.angleNote || '',
       note: 'Rezervní kus (+1)',
-      showHiddenEdge: Boolean(maxLenItem.showHiddenEdge),
-      lOrient: maxLenItem.lOrient || 'up-back',
+      profileOrient: resolveProfileOrient(maxLenItem.profile, maxLenItem.profileOrient),
     });
   }
 
+  // Seřadit od nejdelšího kusu
   cuts.sort((a, b) => b.length - a.length);
 
-  const usableLength = Math.max(100, barLengthMm - trimMm - (guardClamp ? clampMm : 0));
   const bars = [];
 
   cuts.forEach((cut) => {
     let placed = false;
-    for (const bar of bars) {
-      const needed = bar.cuts.length === 0 ? cut.length : cut.length + kerfMm;
-      if (bar.usedLength + needed <= usableLength) {
+    for (let b = 0; b < bars.length; b++) {
+      const bar = bars[b];
+      const needed = cut.length + kerf;
+      if (bar.remaining >= needed) {
         bar.cuts.push(cut);
-        bar.usedLength += needed;
+        bar.remaining -= needed;
+        bar.usedLength += cut.length;
+        bar.cutCount += 1;
         placed = true;
         break;
       }
     }
+
     if (!placed) {
+      const effectiveUsable = Math.max(usableStart, cut.length);
+      const remaining = Math.max(0, effectiveUsable - cut.length - (cut.length < effectiveUsable ? kerf : 0));
       bars.push({
         index: bars.length + 1,
-        barLengthMm,
-        trimCut: trimMm,
+        nominalLength: barLengthMm,
+        actualLength: actualBarLen,
         cuts: [cut],
         usedLength: cut.length,
+        remaining,
+        cutCount: trim > 0 ? 2 : 1,
+        oversizeWarning: cut.length > usableStart,
       });
     }
   });
 
   return bars.map((bar) => {
-    const cutCount = (bar.trimCut > 0 ? 1 : 0) + bar.cuts.length;
-    const totalKerfMm = Math.max(0, bar.cuts.length - 1) * kerfMm;
-    const pureCutsMm = bar.cuts.reduce((s, c) => s + c.length, 0);
-    const remnantMm = Math.max(0, bar.barLengthMm - bar.trimCut - pureCutsMm - totalKerfMm);
-    const isStockRemnant = remnantMm >= stockMinMm;
-
-    const map = new Map();
-    bar.cuts.forEach((c) => {
-      map.set(c.length, (map.get(c.length) || 0) + 1);
-    });
-    const groupedCuts = Array.from(map.entries()).map(([length, count]) => ({
-      length,
-      count,
-    }));
-
+    const leftover = Math.max(0, Math.round(bar.remaining + (enforceClamp ? clamp : 0)));
+    const isStock = leftover >= stockMin;
     return {
       ...bar,
-      cutCount,
-      totalKerfMm,
-      pureCutsMm,
-      remnantMm,
-      isStockRemnant,
-      groupedCuts,
+      leftover,
+      isStock,
+      scrap: isStock ? 0 : leftover,
+      stock: isStock ? leftover : 0,
     };
   });
 }
 
 // ============================================================================
-// 4. UI KOMPONENTY (SJEDNOCENÝ ŠTÍTEK MATERIÁLU & ČISTÝ PŮDORYS VČ. L-PROFILŮ)
+// 3. VIZUÁLNÍ KOMPONENTA PRO PŮDORYS ÚHLU DLE ČSN EN ISO 128
 // ============================================================================
 
-function MaterialBadge({ materialId, className = '' }) {
-  const mat = MATERIAL_MAP[materialId] || MATERIALS[0];
-  return (
-    <span
-      className={`inline-flex items-center justify-center w-[96px] h-6 px-1.5 rounded-md border text-[11px] font-bold tracking-tight whitespace-nowrap overflow-hidden shrink-0 select-none ${mat.badgeClass} ${className}`}
-      title={mat.label}
-    >
-      {mat.shortLabel}
-    </span>
-  );
-}
-
-function AngleSvgPreview({ angleNote, showHiddenEdge, profile = '', lOrient = 'up-back' }) {
-  const geom = getAngleGeometry(angleNote, profile, lOrient, showHiddenEdge);
+function AngleSvgPreview({ angleNote, profile = '', profileOrient = '', large = false }) {
+  const geom = getAngleGeometry(angleNote, profile, profileOrient);
   if (!geom) return null;
 
   return (
-    <svg viewBox="0 0 80 24" className="w-[64px] h-[18px] shrink-0" aria-label="Nákres řezu v půdorysu">
+    <svg
+      viewBox="0 0 80 24"
+      className={`${large ? 'w-[78px] h-[22px]' : 'w-[66px] h-[19px]'} shrink-0`}
+      aria-label="Nákres řezu v půdorysu dle ČSN"
+    >
       <polygon
         points={`${geom.topLeft},3 ${geom.topRight},3 ${geom.botRight},21 ${geom.botLeft},21`}
         fill="none"
         stroke="#0f172a"
-        strokeWidth="1.3"
+        strokeWidth="1.4"
       />
-      {geom.innerEdge && (
+      {geom.lines.map((ln, idx) => (
         <line
-          x1={geom.innerEdge.x1}
-          y1={geom.innerEdge.y1}
-          x2={geom.innerEdge.x2}
-          y2={geom.innerEdge.y2}
-          stroke={geom.innerEdge.dashed ? '#475569' : '#0f172a'}
-          strokeWidth={geom.innerEdge.dashed ? '1.15' : '1.3'}
-          strokeDasharray={geom.innerEdge.dashed ? '3.5 2.5' : undefined}
+          key={idx}
+          x1={ln.x1}
+          y1={ln.y1}
+          x2={ln.x2}
+          y2={ln.y2}
+          stroke={ln.style === 'solid' ? '#0f172a' : '#475569'}
+          strokeWidth={ln.style === 'solid' ? '1.15' : ln.style === 'dashdot' ? '0.95' : '1.0'}
+          strokeDasharray={
+            ln.style === 'dashed'
+              ? '3.5 2'
+              : ln.style === 'dashdot'
+              ? '7 2 1.2 2'
+              : undefined
+          }
         />
-      )}
+      ))}
       {geom.hasLeftCut && (
         <line x1={geom.topLeft} y1="3" x2={geom.botLeft} y2="21" stroke="#dc2626" strokeWidth="2" />
       )}
@@ -931,46 +955,46 @@ function AngleSvgPreview({ angleNote, showHiddenEdge, profile = '', lOrient = 'u
 }
 
 // ============================================================================
-// 5. HLAVNÍ APLIKACE (DEFAULT EXPORT)
+// 4. HLAVNÍ APLIKACE RIKVAN ŘEZNÝ PLÁN
 // ============================================================================
 
 export default function App() {
-  const [view, setView] = useState('editor');
-  const [previewTab, setPreviewTab] = useState('both');
-  const [workshopRowMode, setWorkshopRowMode] = useState('grouped'); // 'grouped' | 'single'
-  const [printOrientation, setPrintOrientation] = useState('portrait'); // 'portrait' | 'landscape'
-  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
-  const [isCncModalOpen, setIsCncModalOpen] = useState(false);
-
-  // Nastavení zakázky, pily a cen
+  const [items, setItems] = useState(INITIAL_ITEMS);
   const [orderNumber, setOrderNumber] = useState('ZAK-2026');
-
-  const [kerfInput, setKerfInput] = useState('2');
-  const [trimInput, setTrimInput] = useState('50');
-  const [allowanceInput, setAllowanceInput] = useState('100');
-  const [clampInput, setClampInput] = useState('80');
-  const [stockMinInput, setStockMinInput] = useState('1000');
-
-  const [price6mInput, setPrice6mInput] = useState('25');
-  const [price12mInput, setPrice12mInput] = useState('28');
-  const [price15mInput, setPrice15mInput] = useState('32');
-  const [cutPriceInput, setCutPriceInput] = useState('15');
-
-  const [guardClamp, setGuardClamp] = useState(false);
+  const [kerf, setKerf] = useState('2');
+  const [trim, setTrim] = useState('50');
+  const [extra, setExtra] = useState('100');
+  const [clamp, setClamp] = useState('80');
+  const [stockMin, setStockMin] = useState('1000');
+  const [enforceClamp, setEnforceClamp] = useState(false);
   const [addReserve, setAddReserve] = useState(false);
 
-  const [items, setItems] = useState(INITIAL_ITEMS);
-  const [groupBarLengths, setGroupBarLengths] = useState({});
-  const [supplierNote, setSupplierNote] = useState(
-    'Požadujeme atest 3.1 u materiálu S355J2 a tlakových trubek.'
-  );
-  const [checkedCuts, setCheckedCuts] = useState({});
+  // Ceník
+  const [price6m, setPrice6m] = useState('25');
+  const [price12m, setPrice12m] = useState('28');
+  const [price15m, setPrice15m] = useState('32');
+  const [priceCut, setPriceCut] = useState('15');
 
-  const [appendImports, setAppendImports] = useState(false);
-  const [isImporting, setIsImporting] = useState(false);
-  const [importProgress, setImportProgress] = useState('');
+  // Nastavení tyčí pro jednotlivé skupiny (6000 / 12000 / 15000 mm)
+  const [groupBarLengths, setGroupBarLengths] = useState({});
+
+  // Importy & stavy
+  const [appendImport, setAppendImport] = useState(false);
+  const [isLoadingAi, setIsLoadingAi] = useState(false);
+  const [loadingMsg, setLoadingMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [toastMsg, setToastMsg] = useState('');
+  const [stockExportNotice, setStockExportNotice] = useState('');
+
+  // Režimy zobrazení a tisku
+  const [viewMode, setViewMode] = useState('editor'); // 'editor' | 'report'
+  const [reportTab, setReportTab] = useState('workshop'); // 'all' | 'order' | 'workshop' | 'economy'
+  const [workshopMode, setWorkshopMode] = useState('grouped'); // 'grouped' | 'single'
+  const [printOrientation, setPrintOrientation] = useState('portrait'); // 'portrait' | 'landscape'
+  const [checkedRows, setCheckedRows] = useState({});
+  const [copiedOrder, setCopiedOrder] = useState(false);
+  const [isPdfGenerating, setIsPdfGenerating] = useState(false);
+  const [isCncModalOpen, setIsCncModalOpen] = useState(false);
 
   const photoInputRef = useRef(null);
   const pdfInputRef = useRef(null);
@@ -979,143 +1003,159 @@ export default function App() {
 
   const showToast = (msg) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg(''), 3200);
+    setTimeout(() => {
+      setToastMsg((prev) => (prev === msg ? '' : prev));
+    }, 4000);
   };
 
-  const kerfMm = toNum(kerfInput, 0);
-  const trimMm = toNum(trimInput, 0);
-  const allowanceMm = toNum(allowanceInput, 0);
-  const clampMm = toNum(clampInput, 0);
-  const stockMinMm = toNum(stockMinInput, 1000);
-  const price6m = toNum(price6mInput, 0);
-  const price12m = toNum(price12mInput, 0);
-  const price15m = toNum(price15mInput, 0);
-  const cutPrice = toNum(cutPriceInput, 0);
-
-  // ============================================================================
-  // VÝPOČET ŘEZNÉHO PLÁNU, SUMÁRA NÁKUPU A EKONOMIKY
-  // ============================================================================
-
-  const plan = useMemo(() => {
-    const groupsMap = new Map();
-    items.forEach((item) => {
-      const profile = (item.profile || 'IPE 140').trim();
-      const material = item.material || 'S235JR';
-      const key = `${profile}__${material}`;
-      if (!groupsMap.has(key)) {
-        groupsMap.set(key, { key, profile, material, items: [] });
+  // Dynamické pravidlo @page (mimo @media print, aby jej prohlížeče a tiskárny okamžitě respektovaly)
+  useEffect(() => {
+    const styleId = 'rikvan-dynamic-page-style';
+    let tag = document.getElementById(styleId);
+    if (!tag) {
+      tag = document.createElement('style');
+      tag.id = styleId;
+      document.head.appendChild(tag);
+    }
+    const pageSize = printOrientation === 'landscape' ? '297mm 210mm' : '210mm 297mm';
+    tag.textContent = `
+      @page {
+        size: ${pageSize};
+        margin: 6mm;
       }
-      groupsMap.get(key).items.push(item);
+      @media print {
+        html, body {
+          background: #ffffff !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+        .no-print {
+          display: none !important;
+        }
+        .print-break-before {
+          page-break-before: always;
+          break-before: page;
+        }
+        tr {
+          page-break-inside: avoid;
+          break-inside: avoid;
+        }
+        thead {
+          display: table-header-group;
+        }
+      }
+    `;
+  }, [printOrientation]);
+
+  // Výpočet skupin, řezných plánů a skladových zbytků
+  const planData = useMemo(() => {
+    const groupMap = new Map();
+    items.forEach((it) => {
+      const len = toNum(it.length, 0);
+      const qty = Math.round(toNum(it.qty, 0));
+      if (len <= 0 || qty <= 0) return;
+      const prof = String(it.profile || 'IPE 140').trim() || 'IPE 140';
+      const mat = it.material || 'S235JR';
+      const key = `${prof}__${mat}`;
+      if (!groupMap.has(key)) {
+        groupMap.set(key, { key, profile: prof, material: mat, items: [] });
+      }
+      groupMap.get(key).items.push(it);
     });
+
+    const settings = { kerf, trim, extra, clamp, stockMin, enforceClamp, addReserve };
+    const p6 = toNum(price6m, 25);
+    const p12 = toNum(price12m, 28);
+    const p15 = toNum(price15m, 32);
+    const pCut = toNum(priceCut, 15);
 
     const groups = [];
     let totalBars = 0;
     let totalBuyKg = 0;
-    let totalPureKg = 0;
+    let totalNetKg = 0;
     let totalStockKg = 0;
     let totalScrapKg = 0;
-    let totalCutsCount = 0;
+    let totalCuts = 0;
     let totalMaterialCost = 0;
 
-    groupsMap.forEach((g) => {
-      const nominalMeters = groupBarLengths[g.key] || 6;
-      const getsExtra = profileGetsAllowance(g.profile, g.material);
-      const effectiveAllowance = getsExtra ? allowanceMm : 0;
-      const actualBarMm = nominalMeters * 1000 + effectiveAllowance;
-      const kgPerM = getProfileWeightPerM(g.profile, g.material);
+    groupMap.forEach((grp) => {
+      const maxItemLen = Math.max(...grp.items.map((x) => toNum(x.length, 0)));
+      const defaultLen = maxItemLen > 12000 ? 15000 : maxItemLen > 6000 ? 12000 : 6000;
+      const selectedBarLen = groupBarLengths[grp.key] || defaultLen;
+      const kgPerM = estimateKgPerMeter(grp.profile, grp.material);
+      const bars = optimizeBarsForGroup(grp.items, selectedBarLen, settings);
 
-      const bars = optimizeGroupBars({
-        items: g.items,
-        barLengthMm: actualBarMm,
-        kerfMm,
-        trimMm,
-        clampMm,
-        guardClamp,
-        addReserve,
-        stockMinMm,
-      });
+      const buyMeters = bars.length * (selectedBarLen / 1000);
+      const buyKg = buyMeters * kgPerM;
+      const netMeters = bars.reduce((s, b) => s + b.usedLength / 1000, 0);
+      const netKg = netMeters * kgPerM;
+      const stockKg = bars.reduce((s, b) => s + (b.stock / 1000) * kgPerM, 0);
+      const scrapKg = bars.reduce((s, b) => s + (b.scrap / 1000) * kgPerM, 0);
+      const cutsCount = bars.reduce((s, b) => s + b.cutCount, 0);
+      const unitPriceKg = selectedBarLen === 15000 ? p15 : selectedBarLen === 12000 ? p12 : p6;
+      const matCost = buyKg * unitPriceKg;
 
-      if (bars.length === 0) return;
-
-      const barCount = bars.length;
-      const totalMeters = (barCount * actualBarMm) / 1000;
-      const buyKg = totalMeters * kgPerM;
-      const pureMm = bars.reduce((s, b) => s + b.pureCutsMm, 0);
-      const pureKg = (pureMm / 1000) * kgPerM;
-      const stockMm = bars.reduce((s, b) => s + (b.isStockRemnant ? b.remnantMm : 0), 0);
-      const stockKg = (stockMm / 1000) * kgPerM;
-      const scrapKg = Math.max(0, buyKg - pureKg - stockKg);
-      const cutCount = bars.reduce((s, b) => s + b.cutCount, 0);
-
-      const pricePerKg =
-        nominalMeters === 15 ? price15m : nominalMeters === 12 ? price12m : price6m;
-      const materialCost = buyKg * pricePerKg;
-
-      totalBars += barCount;
+      totalBars += bars.length;
       totalBuyKg += buyKg;
-      totalPureKg += pureKg;
+      totalNetKg += netKg;
       totalStockKg += stockKg;
       totalScrapKg += scrapKg;
-      totalCutsCount += cutCount;
-      totalMaterialCost += materialCost;
+      totalCuts += cutsCount;
+      totalMaterialCost += matCost;
 
       groups.push({
-        ...g,
-        nominalMeters,
-        getsExtra,
-        effectiveAllowance,
-        actualBarMm,
+        ...grp,
+        selectedBarLen,
         kgPerM,
         bars,
-        barCount,
-        totalMeters,
+        buyMeters,
         buyKg,
-        pureKg,
+        netKg,
         stockKg,
         scrapKg,
-        cutCount,
-        pricePerKg,
-        materialCost,
+        cutsCount,
+        unitPriceKg,
+        matCost,
+        getsExtra: profileGetsAllowance(grp.profile, grp.material),
       });
     });
 
-    const totalCutCost = totalCutsCount * cutPrice;
+    const totalCutCost = totalCuts * pCut;
     const grandTotalCost = totalMaterialCost + totalCutCost;
 
-    return {
-      groups,
-      totalBars,
-      totalBuyKg,
-      totalPureKg,
-      totalStockKg,
-      totalScrapKg,
-      totalCutsCount,
-      totalMaterialCost,
-      totalCutCost,
-      grandTotalCost,
-    };
-  }, [
-    items,
-    groupBarLengths,
-    allowanceMm,
-    kerfMm,
-    trimMm,
-    clampMm,
-    guardClamp,
-    addReserve,
-    stockMinMm,
-    price6m,
-    price12m,
-    price15m,
-    cutPrice,
-  ]);
-
-  // Řádky pro úspornou dílenskou rozpisku (Sloučené vs. Po 1 ks) + detekce prázdných sloupců
-  const workshopRows = useMemo(() => {
-    const flatRows = [];
-    plan.groups.forEach((g) => {
+    // Seskupené skladové zbytky pro export do aplikace Sklad pila (ignoruje prořez a odpad)
+    const remnantMap = new Map();
+    groups.forEach((g) => {
+      const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
+      const jakost = mInfo.shortLabel;
       g.bars.forEach((bar) => {
-        if (workshopRowMode === 'single') {
+        if (bar.isStock && bar.stock > 0) {
+          const delkaMm = Math.round(bar.stock);
+          const rKey = `${g.profile}||${jakost}||${delkaMm}`;
+          if (remnantMap.has(rKey)) {
+            remnantMap.get(rKey).pocetKs += 1;
+          } else {
+            remnantMap.set(rKey, {
+              profil: g.profile,
+              jakost,
+              delkaMm,
+              pocetKs: 1,
+              zdrojovaTycMm: bar.nominalLength,
+            });
+          }
+        }
+      });
+    });
+    const stockRemnants = Array.from(remnantMap.values());
+    const totalRemnantPieces = stockRemnants.reduce((s, r) => s + r.pocetKs, 0);
+
+    // Řádky pro dílenskou rozpisku
+    const flatRows = [];
+    groups.forEach((g) => {
+      g.bars.forEach((bar) => {
+        if (workshopMode === 'single') {
           bar.cuts.forEach((cut, idx) => {
             const unitKg = (cut.length / 1000) * g.kgPerM;
             flatRows.push({
@@ -1129,8 +1169,7 @@ export default function App() {
               length: cut.length,
               angleNote: cut.angleNote,
               note: cut.note,
-              showHiddenEdge: cut.showHiddenEdge,
-              lOrient: cut.lOrient,
+              profileOrient: cut.profileOrient,
               rowKg: unitKg,
             });
           });
@@ -1143,8 +1182,7 @@ export default function App() {
               cut.length,
               cut.angleNote || '',
               cut.note || '',
-              cut.showHiddenEdge ? '1' : '0',
-              cut.lOrient || 'up-back',
+              cut.profileOrient || '',
             ].join('|');
 
             if (groupedOnBar.has(sig)) {
@@ -1163,125 +1201,110 @@ export default function App() {
                 length: cut.length,
                 angleNote: cut.angleNote,
                 note: cut.note,
-                showHiddenEdge: cut.showHiddenEdge,
-                lOrient: cut.lOrient,
+                profileOrient: cut.profileOrient,
                 rowKg: (cut.length / 1000) * g.kgPerM,
               });
             }
           });
-          groupedOnBar.forEach((r) => flatRows.push(r));
+          groupedOnBar.forEach((row) => flatRows.push(row));
         }
       });
     });
 
-    const totalQty = flatRows.reduce((s, r) => s + r.ks, 0);
-    const totalKg = flatRows.reduce((s, r) => s + r.rowKg, 0);
-    const hasAnyDetail = flatRows.some((r) => Boolean(String(r.angleNote || '').trim()));
-    const hasAnyNote = flatRows.some((r) => Boolean(String(r.note || '').trim()));
-    return { rows: flatRows, totalQty, totalKg, hasAnyDetail, hasAnyNote };
-  }, [plan.groups, workshopRowMode]);
+    const totalPieces = flatRows.reduce((s, r) => s + r.ks, 0);
+    const hasAnyAngle = flatRows.some((r) => Boolean(r.angleNote && r.angleNote.trim()));
+    const hasAnyNote = flatRows.some((r) => Boolean(r.note && r.note.trim()));
 
-  // Dynamický styl @page přímo v <head> (top-level mimo @media print, aby fungovalo A4 na šířku / výšku)
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const styleId = 'rikvan-dynamic-page-style';
-    let styleEl = document.getElementById(styleId);
-    if (!styleEl) {
-      styleEl = document.createElement('style');
-      styleEl.id = styleId;
-      document.head.appendChild(styleEl);
+    return {
+      groups,
+      flatRows,
+      stockRemnants,
+      totalRemnantPieces,
+      totalPieces,
+      hasAnyAngle,
+      hasAnyNote,
+      totalBars,
+      totalBuyKg,
+      totalNetKg,
+      totalStockKg,
+      totalScrapKg,
+      totalCuts,
+      totalMaterialCost,
+      totalCutCost,
+      grandTotalCost,
+    };
+  }, [
+    items,
+    kerf,
+    trim,
+    extra,
+    clamp,
+    stockMin,
+    enforceClamp,
+    addReserve,
+    price6m,
+    price12m,
+    price15m,
+    priceCut,
+    groupBarLengths,
+    workshopMode,
+  ]);
+
+  // Dynamické škálování písma v náhledu a přímém tisku pro maximální čitelnost (60letý pracovník)
+  const adaptivePrintSizing = useMemo(() => {
+    const count = planData.flatRows.length;
+    if (printOrientation === 'landscape') {
+      if (count <= 18) return { fontSize: '13px', cellPad: '6px 7px' };
+      if (count <= 28) return { fontSize: '11.5px', cellPad: '4px 6px' };
+      return { fontSize: '10.5px', cellPad: '2.8px 5px' };
     }
+    // A4 na výšku
+    if (count <= 22) return { fontSize: '13px', cellPad: '6px 6px' };
+    if (count <= 34) return { fontSize: '11.5px', cellPad: '4px 5px' };
+    if (count <= 48) return { fontSize: '10.5px', cellPad: '2.6px 4.5px' };
+    return { fontSize: '9.6px', cellPad: '2px 4px' };
+  }, [planData.flatRows.length, printOrientation]);
 
-    const layout = computeOptimalWorkshopLayout(workshopRows.rows.length, printOrientation);
-    const pageSizeRule =
-      printOrientation === 'landscape' ? '297mm 210mm' : '210mm 297mm';
-    const htmlPadPx = Math.max(2, Math.round(layout.padV * 2.5));
-
-    styleEl.textContent = `
-      @page {
-        size: ${pageSizeRule};
-        margin: 5mm;
-      }
-      @media print {
-        html, body {
-          background: #ffffff !important;
-          margin: 0 !important;
-          padding: 0 !important;
-          width: 100% !important;
-          height: auto !important;
-          min-height: 0 !important;
-          -webkit-print-color-adjust: exact !important;
-          print-color-adjust: exact !important;
-        }
-        .print-root {
-          min-height: 0 !important;
-          height: auto !important;
-          padding: 0 !important;
-          margin: 0 !important;
-          background: #ffffff !important;
-        }
-        table.print-workshop-table {
-          width: 100% !important;
-          table-layout: auto !important;
-          font-size: ${layout.fontSize}pt !important;
-          line-height: 1.15 !important;
-        }
-        table.print-workshop-table th,
-        table.print-workshop-table td {
-          padding: ${htmlPadPx}px 4px !important;
-        }
-        thead {
-          display: table-header-group;
-        }
-        tfoot {
-          display: table-row-group;
-        }
-        tr {
-          break-inside: avoid;
-          page-break-inside: avoid;
-        }
-        .print-sheet-break {
-          break-before: page;
-          page-break-before: always;
-        }
-      }
-    `;
-  }, [printOrientation, workshopRows.rows.length]);
-
-  const todayFormatted = new Intl.DateTimeFormat('cs-CZ', {
-    day: 'numeric',
-    month: 'numeric',
-    year: 'numeric',
-  }).format(new Date());
-
-  // ============================================================================
-  // SPRÁVA POLOŽEK
-  // ============================================================================
+  // ==========================================================================
+  // CRUD POLOŽEK
+  // ==========================================================================
 
   const addItem = () => {
     setItems((prev) => {
       const last = prev[prev.length - 1];
+      const nextProfile = last?.profile || 'IPE 140';
       return [
         ...prev,
         {
           id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           length: '1000',
           qty: '1',
-          profile: last?.profile || 'IPE 140',
+          profile: nextProfile,
           material: last?.material || 'S235JR',
           drawing: last?.drawing || '',
           position: String(prev.length + 1),
           angleNote: '',
           note: '',
-          showHiddenEdge: false,
-          lOrient: 'up-back',
+          profileOrient: resolveProfileOrient(nextProfile, ''),
         },
       ];
     });
   };
 
   const updateItem = (id, field, value) => {
-    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, [field]: value } : it)));
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.id !== id) return it;
+        if (field === 'profile') {
+          return {
+            ...it,
+            profile: value,
+            profileOrient: resolveProfileOrient(value, it.profileOrient),
+          };
+        }
+        return { ...it, [field]: value };
+      })
+    );
   };
 
   const removeItem = (id) => {
@@ -1290,122 +1313,148 @@ export default function App() {
 
   const clearItems = () => {
     setItems([]);
-    showToast('Seznam kusů byl vymazán.');
+    setCheckedRows({});
+    setStockExportNotice('');
+    showToast('Seznam položek byl vyčištěn.');
   };
 
-  const appendAngleToken = (id, token) => {
+  const appendAngleToken = (itemId, token) => {
     setItems((prev) =>
       prev.map((it) => {
-        if (it.id !== id) return it;
-        const cur = (it.angleNote || '').trim();
-        const next = cur ? `${cur} ${token}` : token;
+        if (it.id !== itemId) return it;
+        if (token === 'Ø Díra') {
+          const curNote = it.note ? `${it.note}, Ø ` : 'Ø ';
+          return { ...it, note: curNote };
+        }
+        const cur = String(it.angleNote || '').trim();
+        const next = token === '°' ? `${cur}°` : cur ? `${cur} ${token}` : token;
         return { ...it, angleNote: next };
       })
     );
   };
 
-  // ============================================================================
-  // IMPORTY: FOTKY (AI), PDF (AI), EXCEL (.xlsx/.xls/.csv), AUTOCAD (.dxf)
-  // ============================================================================
+  // ==========================================================================
+  // EXPORT SKLADOVÝCH ZBYTKŮ PRO APLIKACI SKLAD PILA (JSON)
+  // ==========================================================================
 
-  const analyzeFileWithAI = async (base64Data, mimeType) => {
-    const prompt = [
-      'Jsi expert na čtení dílenských kusovníků a výkresů ocelových konstrukcí (včetně KOFING formátu).',
-      'Extrahuj všechny položky pro řezání a vrať ČISTÉ JSON pole objektů bez jakéhokoliv dalšího textu:',
-      '[{"length": 5154, "qty": 1, "profile": "Tr. Ø 219,1 x 5", "material": "1,4571", "drawing": "801", "position": "34", "angleNote": "6° /", "note": ""}]',
-      'Pravidla: pokud je profil a délka v jednom sloupci oddělené pomlčkou (např. "Tr. Ø 219,1 x 5 - 5154"), rozděl profil na "Tr. Ø 219,1 x 5" a délku na 5154. Délku vždy uveď v mm jako číslo. Nerez 1,4571 / 1.4301 vždy zachovej.',
-    ].join(' ');
+  const handleExportStockRemnants = () => {
+    const polozky = planData.stockRemnants;
+    if (!polozky || polozky.length === 0) return;
 
-    const { url, isPreviewSandbox } = resolveAnalyzeEndpoint();
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const yyyy = now.getFullYear();
+    const mm = pad(now.getMonth() + 1);
+    const dd = pad(now.getDate());
+    const hh = pad(now.getHours());
+    const min = pad(now.getMinutes());
+    const ss = pad(now.getSeconds());
 
-    let res;
-    try {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: prompt },
-                { inline_data: { mime_type: mimeType, data: base64Data } },
-              ],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json',
-          },
-        }),
+    const exportId = `EXP-${yyyy}${mm}${dd}-${hh}${min}${ss}`;
+    const datumCas = `${yyyy}-${mm}-${dd}T${hh}:${min}:${ss}`;
+    const zakazka = String(orderNumber || '').trim() || 'Neuvedená zakázka';
+
+    const payload = {
+      exportId,
+      zdroj: 'ReznyPlan',
+      zakazka,
+      datumCas,
+      polozky,
+    };
+
+    const safeZakazka = sanitizeFilenamePart(zakazka);
+    const filename = `zbytky_${safeZakazka}_${yyyy}-${mm}-${dd}_${hh}-${min}.json`;
+
+    downloadFile(filename, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
+
+    const countItems = polozky.length;
+    const totalPieces = planData.totalRemnantPieces;
+    const polozkyWord =
+      countItems === 1 ? 'položka' : countItems >= 2 && countItems <= 4 ? 'položky' : 'položek';
+    const confirmText = `Vyexportováno pro Sklad pila: ${countItems} ${polozkyWord} (celkem ${totalPieces} ks) → ${filename}`;
+
+    setStockExportNotice(confirmText);
+    showToast(confirmText);
+  };
+
+  // ==========================================================================
+  // AI IMPORT Z FOTEK A PDF
+  // ==========================================================================
+
+  const extractItemsFromAiPayload = (aiJson) => {
+    const rawText =
+      aiJson?.candidates?.[0]?.content?.parts
+        ?.map((p) => p.text || '')
+        .join('\n') || '';
+    const jsonMatch = rawText.match(/\[[\s\S]*\]/);
+    if (!jsonMatch) {
+      throw new Error('AI vrátila nečitelnou odpověď – nebyl nalezen seznam položek.');
+    }
+    const rows = JSON.parse(jsonMatch[0]);
+    if (!Array.isArray(rows)) return [];
+
+    return rows
+      .filter((row) => toNum(row.length, 0) > 0 && toNum(row.qty, 0) > 0)
+      .map((row, idx) => {
+        const cleanProfile = String(row.profile || 'IPE 140').trim();
+        return {
+          id: `ai-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+          length: String(Math.round(toNum(row.length, 0))),
+          qty: String(Math.max(1, Math.round(toNum(row.qty, 1)))),
+          profile: cleanProfile,
+          material: detectMaterialId(row.material || 'S235JR'),
+          drawing: String(row.drawing || '').trim(),
+          position: String(row.position || idx + 1).trim(),
+          angleNote: String(row.angleNote || '').trim(),
+          note: String(row.note || '').trim(),
+          profileOrient: resolveProfileOrient(cleanProfile, ''),
+        };
       });
+  };
+
+  const callAnalyzeApi = async (base64Data, mimeType) => {
+    const prompt = `Jsi přesný strojírenský technolog. Přečti kusovník / řeznou rozpisku z tohoto dokumentu a vrať POUZE platné JSON pole objektů (bez markdownu a bez komentářů).
+Každý objekt musí mít klíče:
+- "length": číslo v mm (vnější délka L max)
+- "qty": celé číslo (počet kusů)
+- "profile": řetězec profilu (např. "IPE 140", "L 60x60x5", "Tr. Ø 273 x 5", "Jekl 60x40x3", "Pl 20x2")
+- "material": jakost (např. "S235JR", "S355J2", "P235GH", "Nerez 1.4301")
+- "drawing": číslo výkresu (pokud je uvedeno, jinak "")
+- "position": číslo pozice (jinak "")
+- "angleNote": úhel řezu (např. "45° // 45°", "30° /", jinak "")
+- "note": poznámka, norma nebo díry (např. "EN10216-5", "2× Ø 14", jinak "")
+Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky bez délky nebo součtové řádky.`;
+
+    const payload = {
+      contents: [
+        {
+          parts: [
+            { text: prompt },
+            { inline_data: { mime_type: mimeType, data: base64Data } },
+          ],
+        },
+      ],
+      generationConfig: { temperature: 0.1 },
+    };
+
+    const res = await fetch(PRODUCTION_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const bodyText = await res.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(bodyText);
     } catch {
-      if (isPreviewSandbox) {
-        throw new Error(
-          'AI čtení fotek a PDF je potřeba spouštět na vaší živé adrese rikvan-app.vercel.app (zde v náhledu prohlížeč blokuje spojení na server). Excel a DXF fungují i zde.'
-        );
-      }
-      throw new Error(
-        'Nepodařilo se spojit se serverem pro AI čtení. Zkontrolujte prosím připojení k internetu.'
-      );
+      parsed = { error: bodyText };
     }
 
     if (!res.ok) {
-      let errDetail = `Chyba serveru (${res.status})`;
-      try {
-        const errJson = await res.json();
-        if (errJson?.error) errDetail = errJson.error;
-      } catch {
-        const txt = await res.text();
-        if (txt) errDetail = txt.slice(0, 180);
-      }
-      throw new Error(errDetail);
+      throw new Error(parsed?.error || `Chyba serveru (${res.status}).`);
     }
-
-    const data = await res.json();
-    const rawText =
-      data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('\n') || '';
-    const cleanedText = rawText.replace(/```json|```/gi, '').trim();
-
-    let parsed = null;
-    try {
-      parsed = JSON.parse(cleanedText);
-    } catch {
-      const jsonMatch = cleanedText.match(/\[[\s\S]*\]/);
-      if (jsonMatch) {
-        parsed = JSON.parse(jsonMatch[0]);
-      }
-    }
-
-    const rows = Array.isArray(parsed)
-      ? parsed
-      : Array.isArray(parsed?.items)
-      ? parsed.items
-      : [];
-
-    if (rows.length === 0) {
-      throw new Error('Ze souboru se nepodařilo načíst žádné položky s délkou a počtem.');
-    }
-
-    const mapped = rows
-      .filter((row) => toNum(row.length, 0) > 0 && toNum(row.qty, 0) > 0)
-      .map((row, idx) => ({
-        id: `ai-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
-        length: String(Math.round(toNum(row.length, 0))),
-        qty: String(Math.max(1, Math.round(toNum(row.qty, 1)))),
-        profile: String(row.profile || 'IPE 140').trim(),
-        material: detectMaterialId(row.material || 'S235JR'),
-        drawing: String(row.drawing || '').trim(),
-        position: String(row.position || idx + 1).trim(),
-        angleNote: String(row.angleNote || '').trim(),
-        note: String(row.note || '').trim(),
-        showHiddenEdge: false,
-        lOrient: 'up-back',
-      }));
-
-    if (mapped.length === 0) {
-      throw new Error('AI načetla tabulku, ale nenašla žádné platné délky v mm.');
-    }
-    return mapped;
+    return extractItemsFromAiPayload(parsed);
   };
 
   const handlePhotoUpload = async (e) => {
@@ -1414,28 +1463,29 @@ export default function App() {
     if (files.length === 0) return;
 
     setErrorMsg('');
-    setIsImporting(true);
+    setIsLoadingAi(true);
     const collected = [];
 
     try {
       for (let i = 0; i < files.length; i++) {
-        setImportProgress(`Zpracovávám fotku ${i + 1} z ${files.length}…`);
-        const base64 = await compressImageToBase64(files[i]);
-        const extracted = await analyzeFileWithAI(base64, 'image/jpeg');
+        const f = files[i];
+        setLoadingMsg(`Čtu fotku ${i + 1} / ${files.length} (${f.name})...`);
+        const { base64, mimeType } = await compressImageFileToBase64(f);
+        const extracted = await callAnalyzeApi(base64, mimeType);
         collected.push(...extracted);
       }
 
       if (collected.length === 0) {
-        setErrorMsg('Z vybraných fotografií se nepodařilo načíst žádné položky.');
+        setErrorMsg('Z vybraných fotek se nepodařilo rozpoznat žádné řezné položky.');
       } else {
-        setItems((prev) => (appendImports ? [...prev, ...collected] : collected));
+        setItems((prev) => (appendImport ? [...prev, ...collected] : collected));
         showToast(`Načteno ${collected.length} položek z ${files.length} fotek.`);
       }
     } catch (err) {
-      setErrorMsg(err?.message || 'Nepodařilo se přečíst fotografii.');
+      setErrorMsg(err.message || 'Nepodařilo se zpracovat fotky.');
     } finally {
-      setIsImporting(false);
-      setImportProgress('');
+      setIsLoadingAi(false);
+      setLoadingMsg('');
     }
   };
 
@@ -1445,79 +1495,70 @@ export default function App() {
     if (files.length === 0) return;
 
     setErrorMsg('');
-    setIsImporting(true);
+    setIsLoadingAi(true);
     const collected = [];
 
     try {
       for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        setImportProgress(`Analyzuji PDF ${i + 1} z ${files.length}…`);
-        if (file.size > 4.2 * 1024 * 1024) {
+        const f = files[i];
+        if (f.size > 4.2 * 1024 * 1024) {
           throw new Error(
-            `Soubor „${file.name}“ je větší než 4,2 MB. Zkuste vyfotit jednotlivé listy přes „Z fotek“.`
+            `Soubor „${f.name}“ má více než 4,2 MB (limit serveru). Rozdělte jej nebo uložte v menším rozlišení.`
           );
         }
-        const base64 = await fileToBase64(file);
-        const extracted = await analyzeFileWithAI(base64, 'application/pdf');
+        setLoadingMsg(`Čtu PDF ${i + 1} / ${files.length} (${f.name})...`);
+        const base64 = await fileToBase64(f);
+        const extracted = await callAnalyzeApi(base64, 'application/pdf');
         collected.push(...extracted);
       }
 
-      setItems((prev) => (appendImports ? [...prev, ...collected] : collected));
-      showToast(`Z PDF načteno ${collected.length} položek.`);
+      if (collected.length === 0) {
+        setErrorMsg('Z PDF nebyla rozpoznána žádná položka k řezání.');
+      } else {
+        setItems((prev) => (appendImport ? [...prev, ...collected] : collected));
+        showToast(`Načteno ${collected.length} položek z PDF.`);
+      }
     } catch (err) {
-      setErrorMsg(err?.message || 'Nepodařilo se přečíst PDF dokument.');
+      setErrorMsg(err.message || 'Chyba při čtení PDF.');
     } finally {
-      setIsImporting(false);
-      setImportProgress('');
+      setIsLoadingAi(false);
+      setLoadingMsg('');
     }
   };
 
-  const handleExcelCsvUpload = async (e) => {
+  const handleExcelUpload = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
     setErrorMsg('');
-    setIsImporting(true);
-    setImportProgress(`Načítám tabulku ${file.name}…`);
+    setIsLoadingAi(true);
+    setLoadingMsg(`Načítám tabulku ${file.name}...`);
 
     try {
-      const ext = (file.name.split('.').pop() || '').toLowerCase();
-      let allRows = [];
-
-      if (ext === 'xlsx' || ext === 'xls' || ext === 'ods') {
-        const XLSX = await loadSheetJs();
-        const arrayBuf = await file.arrayBuffer();
-        const workbook = XLSX.read(arrayBuf, { type: 'array' });
-        workbook.SheetNames.forEach((sheetName) => {
-          const sheet = workbook.Sheets[sheetName];
-          const sheetRows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-          allRows.push(...sheetRows);
-        });
+      await loadExternalScript(
+        'https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js',
+        () => Boolean(window.XLSX)
+      );
+      const buffer = await file.arrayBuffer();
+      const workbook = window.XLSX.read(buffer, { type: 'array' });
+      const sheetName = workbook.SheetNames[0];
+      const matrix = window.XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
+        header: 1,
+        defval: '',
+      });
+      const imported = parseExcelRowsToItems(matrix);
+      if (imported.length === 0) {
+        setErrorMsg('V Excel souboru nebyly nalezeny platné délky a kusy.');
       } else {
-        const text = await readTextSmart(file);
-        allRows = text
-          .split(/\r?\n/)
-          .filter((l) => l.trim())
-          .map((line) =>
-            line.split(/[;\t,]/).map((c) => c.trim().replace(/^"|"$/g, ''))
-          );
-      }
-
-      const parsed = parseTabularRows(allRows);
-      if (parsed.length === 0) {
-        setErrorMsg(
-          'V tabulce Excel/CSV nebyly nalezeny platné řádky s délkou v mm (zkontrolujte, že soubor obsahuje číselné délky).'
-        );
-      } else {
-        setItems((prev) => (appendImports ? [...prev, ...parsed] : parsed));
-        showToast(`Z tabulky načteno ${parsed.length} položek.`);
+        setItems((prev) => (appendImport ? [...prev, ...imported] : imported));
+        showToast(`Načteno ${imported.length} položek z Excelu.`);
       }
     } catch (err) {
-      setErrorMsg(err?.message || 'Nepodařilo se načíst soubor Excel/CSV.');
+      setErrorMsg(err.message || 'Chyba při čtení Excel souboru.');
     } finally {
-      setIsImporting(false);
-      setImportProgress('');
+      setIsLoadingAi(false);
+      setLoadingMsg('');
     }
   };
 
@@ -1527,60 +1568,38 @@ export default function App() {
     if (!file) return;
 
     setErrorMsg('');
-    setIsImporting(true);
-    setImportProgress(`Čtu AutoCAD DXF ${file.name}…`);
-
     try {
-      const text = await readTextSmart(file);
-      const lines = text.split(/\r?\n/);
-      const foundLengths = [];
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).map((l) => l.trim());
+      const grouped = new Map();
 
-      for (let i = 0; i < lines.length - 4; i++) {
-        const token = lines[i].trim();
-
-        if (token === 'LINE') {
-          let x1 = 0;
-          let y1 = 0;
-          let x2 = 0;
-          let y2 = 0;
-          let hasCoords = false;
-          for (let j = i + 1; j < Math.min(lines.length - 1, i + 30); j += 2) {
-            const code = lines[j].trim();
+      for (let i = 0; i < lines.length - 1; i += 2) {
+        if (lines[i] === '0' && lines[i + 1] === 'LINE') {
+          let x1 = 0,
+            y1 = 0,
+            x2 = 0,
+            y2 = 0;
+          let j = i + 2;
+          while (j < lines.length - 1 && lines[j] !== '0') {
+            const code = lines[j];
             const val = parseFloat(lines[j + 1]);
-            if (code === '0') break;
-            if (code === '10') {
-              x1 = val;
-              hasCoords = true;
-            }
+            if (code === '10') x1 = val;
             if (code === '20') y1 = val;
             if (code === '11') x2 = val;
             if (code === '21') y2 = val;
+            j += 2;
           }
-          if (hasCoords) {
-            const dist = Math.round(Math.hypot(x2 - x1, y2 - y1));
-            if (dist >= 50 && dist <= 15000) foundLengths.push(dist);
-          }
-        } else if (token === 'DIMENSION') {
-          for (let j = i + 1; j < Math.min(lines.length - 1, i + 40); j += 2) {
-            const code = lines[j].trim();
-            if (code === '0') break;
-            if (code === '42') {
-              const dimVal = Math.round(parseFloat(lines[j + 1]));
-              if (dimVal >= 50 && dimVal <= 15000) foundLengths.push(dimVal);
-            }
+          const len = Math.round(Math.hypot(x2 - x1, y2 - y1));
+          if (len >= 50 && len <= 15000) {
+            grouped.set(len, (grouped.get(len) || 0) + 1);
           }
         }
       }
 
-      if (foundLengths.length === 0) {
-        setErrorMsg(
-          'V souboru DXF nebyly nalezeny žádné kóty ani úsečky délky 50–15 000 mm.'
-        );
+      if (grouped.size === 0) {
+        setErrorMsg('V DXF souboru nebyly nalezeny žádné úsečky (LINE) v rozsahu 50–15 000 mm.');
         return;
       }
-
-      const grouped = new Map();
-      foundLengths.forEach((l) => grouped.set(l, (grouped.get(l) || 0) + 1));
 
       const imported = Array.from(grouped.entries()).map(([len, qty], idx) => ({
         id: `dxf-${Date.now()}-${idx}`,
@@ -1592,701 +1611,413 @@ export default function App() {
         position: String(idx + 1),
         angleNote: '',
         note: 'AutoCAD DXF',
-        showHiddenEdge: false,
-        lOrient: 'up-back',
+        profileOrient: 'i-upright',
       }));
 
-      setItems((prev) => (appendImports ? [...prev, ...imported] : imported));
-      showToast(`Z DXF načteno ${imported.length} unikátních délek.`);
-    } catch {
-      setErrorMsg('Nepodařilo se zpracovat DXF soubor.');
-    } finally {
-      setIsImporting(false);
-      setImportProgress('');
+      setItems((prev) => (appendImport ? [...prev, ...imported] : imported));
+      showToast(`Načteno ${imported.length} unikátních délek z DXF.`);
+    } catch (err) {
+      setErrorMsg(err.message || 'Nepodařilo se přečíst DXF soubor.');
     }
   };
 
-  // ============================================================================
-  // GENEROVÁNÍ VEKTOROVÉHO PDF (PLNÁ PLOCHA A4 + ČITELNÉ PÍSMO PRO 60+ PRACOVNÍKA)
-  // ============================================================================
+  // ==========================================================================
+  // GENERÁTOR SKUTEČNÉHO VEKTOROVÉHO PDF (PRO WHATSAPP, E-MAIL I TISK)
+  // ==========================================================================
 
-  const buildPdfDocument = async (tabToExport) => {
-    const { jsPDF, fontRegular, fontBold } = await loadPdfEngine();
+  const buildPdfDocument = async () => {
+    const { jsPDF, fonts } = await ensurePdfLibrariesAndFonts();
     const isLandscape = printOrientation === 'landscape';
     const doc = new jsPDF({
-      orientation: isLandscape ? 'l' : 'p',
+      orientation: isLandscape ? 'landscape' : 'portrait',
       unit: 'mm',
       format: 'a4',
       compress: true,
     });
 
-    const hasCustomFont = Boolean(fontRegular);
-    const fontName = hasCustomFont ? 'RikvanFont' : 'helvetica';
-    const txt = (v) => (hasCustomFont ? String(v ?? '') : stripDiacriticsFallback(v));
-
-    if (hasCustomFont) {
-      doc.addFileToVFS('Rikvan-Regular.ttf', fontRegular);
-      doc.addFont('Rikvan-Regular.ttf', 'RikvanFont', 'normal');
-      doc.addFileToVFS('Rikvan-Bold.ttf', fontBold || fontRegular);
-      doc.addFont('Rikvan-Bold.ttf', 'RikvanFont', 'bold');
-      doc.setFont('RikvanFont', 'normal');
+    let fontName = 'helvetica';
+    const hasUnicodeFont = Boolean(fonts && fonts.regular && fonts.bold);
+    if (hasUnicodeFont) {
+      doc.addFileToVFS('DejaVuSans.ttf', fonts.regular);
+      doc.addFont('DejaVuSans.ttf', 'DejaVuSans', 'normal');
+      doc.addFileToVFS('DejaVuSans-Bold.ttf', fonts.bold);
+      doc.addFont('DejaVuSans-Bold.ttf', 'DejaVuSans', 'bold');
+      fontName = 'DejaVuSans';
     }
 
+    const txt = (s) => (hasUnicodeFont ? String(s ?? '') : stripDiacriticsFallback(s));
     const pageW = doc.internal.pageSize.getWidth();
     const pageH = doc.internal.pageSize.getHeight();
-    const marginX = isLandscape ? 6 : 5;
-    const marginTop = 5;
-    const marginBottom = 7;
+    const margin = 6;
+    const contentW = pageW - margin * 2;
+    const todayStr = new Date().toLocaleDateString('cs-CZ');
 
-    const includePurchase = tabToExport === 'both' || tabToExport === 'purchase';
-    const includeWorkshop = tabToExport === 'both' || tabToExport === 'workshop';
-    const includeEconomy = tabToExport === 'both' || tabToExport === 'economy';
+    const rows = planData.flatRows;
+    const showDetail = planData.hasAnyAngle;
+    const showNote = planData.hasAnyNote;
 
-    let hasStarted = false;
+    // Optimální velikost písma pro maximální využití A4 a skvělou čitelnost (60+ pracovník)
+    const availH = pageH - 25; // hlavička + patička
+    const rowCountWithHeader = Math.max(1, rows.length + 2);
+    const idealRowH = availH / rowCountWithHeader;
 
-    const drawSectionHeader = (label, rightText, subline = '') => {
-      if (hasStarted) doc.addPage();
-      hasStarted = true;
+    let fontSize = 10.5;
+    let cellPadV = 2.0;
+    if (idealRowH < 4.8) {
+      fontSize = 8.4;
+      cellPadV = 0.85;
+    } else if (idealRowH < 5.7) {
+      fontSize = 9.2;
+      cellPadV = 1.05;
+    } else if (idealRowH < 6.8) {
+      fontSize = 9.8;
+      cellPadV = 1.35;
+    } else if (idealRowH < 8.5) {
+      fontSize = 10.6;
+      cellPadV = 1.85;
+    } else {
+      fontSize = 11.4;
+      cellPadV = 2.4;
+    }
 
-      let y = marginTop + 4.2;
+    // Čisté záhlaví
+    const drawPageHeader = () => {
       doc.setFont(fontName, 'bold');
+      doc.setFontSize(9.5);
       doc.setTextColor(71, 85, 105);
-      doc.setFontSize(9.5);
-      doc.text(txt(label.toUpperCase()), marginX, y);
+      doc.text(txt('ROZPISKA ŘEZÁNÍ'), margin, margin + 4.5);
 
-      const labelW = doc.getTextWidth(txt(label.toUpperCase()));
+      doc.setFontSize(14);
       doc.setTextColor(15, 23, 42);
-      doc.setFontSize(14.5);
-      doc.text(txt(orderNumber || 'ZAKÁZKA'), marginX + labelW + 3.5, y);
+      doc.text(txt(orderNumber || 'ZAKÁZKA'), margin + 36, margin + 4.5);
 
-      doc.setFont(fontName, 'bold');
+      doc.setFont(fontName, 'normal');
       doc.setFontSize(9.5);
-      doc.setTextColor(51, 65, 85);
-      doc.text(txt(rightText), pageW - marginX, y, { align: 'right' });
+      doc.setTextColor(71, 85, 105);
+      doc.text(txt(todayStr), pageW - margin, margin + 4.5, { align: 'right' });
 
-      if (subline) {
-        y += 4.5;
-        doc.setFont(fontName, 'normal');
-        doc.setFontSize(8.2);
-        doc.setTextColor(100, 116, 139);
-        doc.text(txt(subline), marginX, y);
-      }
-
-      y += 2;
-      doc.setDrawColor(51, 65, 85);
+      doc.setDrawColor(15, 23, 42);
       doc.setLineWidth(0.5);
-      doc.line(marginX, y, pageW - marginX, y);
-      return y + 2;
+      doc.line(margin, margin + 6.5, pageW - margin, margin + 6.5);
     };
 
-    // 1) OBJEDNÁVKA MATERIÁLU
-    if (includePurchase) {
-      const startY = drawSectionHeader(
-        'Objednávka materiálu',
-        todayFormatted,
-        'Sumárum hutního materiálu k objednání u dodavatele'
-      );
-
-      const purchaseBody = plan.groups.map((g, idx) => {
-        const mat = MATERIAL_MAP[g.material] || MATERIALS[0];
-        return [
-          `${idx + 1}.`,
-          txt(g.profile),
-          txt(mat.shortLabel),
-          txt(
-            `${g.barCount} ks × ${g.nominalMeters} m ${
-              g.getsExtra ? `(+${g.effectiveAllowance} mm)` : '(přesná délka)'
-            }`
-          ),
-          txt(`${g.totalMeters.toFixed(1).replace('.', ',')} m`),
-          txt(`${formatKgCz(g.buyKg)} kg`),
-        ];
-      });
-
-      doc.autoTable({
-        startY,
-        margin: { top: marginTop, right: marginX, bottom: marginBottom, left: marginX },
-        theme: 'plain',
-        styles: {
-          font: fontName,
-          fontSize: 10,
-          textColor: [15, 23, 42],
-          cellPadding: { top: 2, right: 2.2, bottom: 2, left: 2.2 },
-          lineColor: [185, 195, 208],
-          lineWidth: 0.18,
-          valign: 'middle',
-        },
-        headStyles: {
-          font: fontName,
-          fontStyle: 'bold',
-          fontSize: 8.5,
-          textColor: [51, 65, 85],
-          fillColor: [255, 255, 255],
-          lineColor: [51, 65, 85],
-          lineWidth: { top: 0.4, bottom: 0.45, left: 0, right: 0 },
-        },
-        head: [['#', 'Profil', 'Jakost', 'Objednat', 'Celkem m', 'Hmotnost'].map(txt)],
-        body: purchaseBody,
-        columnStyles: {
-          0: { halign: 'center', cellWidth: 10 },
-          1: { fontStyle: 'bold' },
-          2: { halign: 'center', fontStyle: 'bold', cellWidth: 24 },
-          3: { fontStyle: 'bold' },
-          4: { halign: 'right', cellWidth: 24 },
-          5: { halign: 'right', fontStyle: 'bold', cellWidth: 26 },
-        },
-        didDrawCell: (data) => {
-          if (data.section === 'body' && data.column.index === 2) {
-            const g = plan.groups[data.row.index];
-            const mat = MATERIAL_MAP[g?.material] || MATERIALS[0];
-            const [r, gr, b] = hexToRgb(mat.printUnderline);
-            const lineW = Math.min(15, data.cell.width - 4);
-            const cx = data.cell.x + data.cell.width / 2;
-            const ly = data.cell.y + data.cell.height - 1.1;
-            doc.setDrawColor(r, gr, b);
-            doc.setLineWidth(0.7);
-            doc.line(cx - lineW / 2, ly, cx + lineW / 2, ly);
-          }
-        },
-      });
-
-      const finalY = doc.lastAutoTable.finalY + 3.5;
-      doc.setDrawColor(71, 85, 105);
-      doc.setLineWidth(0.4);
-      doc.rect(marginX, finalY, pageW - marginX * 2, 9);
-      doc.setFont(fontName, 'bold');
-      doc.setFontSize(10);
-      doc.setTextColor(15, 23, 42);
-      doc.text(txt(`CELKEM K OBJEDNÁNÍ (${plan.groups.length} položek)`), marginX + 3, finalY + 5.8);
-      doc.text(
-        txt(`${plan.totalBars} ks tyčí • ${formatKgCz(plan.totalBuyKg)} kg`),
-        pageW - marginX - 3,
-        finalY + 5.8,
-        { align: 'right' }
-      );
-
-      if (supplierNote.trim()) {
-        doc.setFont(fontName, 'bold');
-        doc.setFontSize(8.5);
-        doc.setTextColor(71, 85, 105);
-        doc.text(txt('POZNÁMKA PRO DODAVATELE:'), marginX, finalY + 14.5);
-        doc.setFont(fontName, 'normal');
-        doc.setFontSize(9.5);
-        doc.setTextColor(15, 23, 42);
-        const wrapped = doc.splitTextToSize(txt(supplierNote.trim()), pageW - marginX * 2);
-        doc.text(wrapped, marginX, finalY + 19.5);
-      }
+    // Sloupce tabulky
+    const columns = [
+      { header: txt('TYČ'), key: 'tyc', align: 'center', w: 12 },
+      { header: txt('VYK.'), key: 'vyk', align: 'center', w: 15 },
+      { header: txt('POL.'), key: 'pol', align: 'center', w: 11 },
+      { header: txt('KS'), key: 'ks', align: 'center', w: 10 },
+      { header: txt('MATERIÁL – DÉLKA (MM)'), key: 'matLen', align: 'center', w: 0 }, // pružný sloupec
+      { header: txt('MAT.'), key: 'mat', align: 'center', w: 19 },
+    ];
+    if (showDetail) {
+      columns.push({ header: txt('DETAIL'), key: 'detail', align: 'center', w: isLandscape ? 42 : 34 });
     }
+    if (showNote) {
+      columns.push({ header: txt('POZNÁMKA'), key: 'note', align: 'left', w: isLandscape ? 44 : 30 });
+    }
+    columns.push({ header: txt('HMOTNOST'), key: 'kg', align: 'right', w: 20 });
+    columns.push({ header: txt('OK'), key: 'ok', align: 'center', w: 9 });
 
-    // 2) ÚSPORNÁ DÍLENSKÁ ROZPISKA (PLNÉ VYUŽITÍ A4 + OPTIMÁLNÍ VELIKOST PRO 60+ OČI)
-    if (includeWorkshop) {
-      const startY = drawSectionHeader('Rozpiska řezání', todayFormatted);
-      const { rows, totalQty, totalKg, hasAnyDetail, hasAnyNote } = workshopRows;
-      const layout = computeOptimalWorkshopLayout(rows.length, printOrientation);
-      const { fontSize, padV } = layout;
+    const fixedSum = columns.reduce((s, c) => s + c.w, 0);
+    const flexW = Math.max(42, contentW - fixedSum);
+    const columnStyles = {};
+    columns.forEach((c, idx) => {
+      columnStyles[idx] = {
+        halign: c.align,
+        cellWidth: c.w === 0 ? flexW : c.w,
+      };
+    });
 
-      const columns = [
-        { key: 'tyc', label: 'TYČ' },
-        { key: 'vyk', label: 'VYK.' },
-        { key: 'pol', label: 'POL.' },
-        { key: 'ks', label: 'KS' },
-        { key: 'matLen', label: 'MATERIÁL – DÉLKA (MM)' },
-        { key: 'mat', label: 'MAT.' },
+    const matColIdx = columns.findIndex((c) => c.key === 'mat');
+    const detailColIdx = columns.findIndex((c) => c.key === 'detail');
+    const okColIdx = columns.findIndex((c) => c.key === 'ok');
+
+    const bodyRows = rows.map((r) => {
+      const mInfo = MATERIAL_MAP[r.material] || MATERIAL_MAP.S235JR;
+      const cells = [
+        txt(r.tyc),
+        txt(r.vyk),
+        txt(r.pol),
+        txt(String(r.ks)),
+        txt(`${r.profile}  –  ${r.length}`),
+        txt(mInfo.shortLabel),
       ];
-      if (hasAnyDetail) columns.push({ key: 'detail', label: 'DETAIL' });
-      if (hasAnyNote) columns.push({ key: 'note', label: 'POZNÁMKA' });
-      columns.push({ key: 'weight', label: 'HMOTNOST' });
-      columns.push({ key: 'ok', label: 'OK' });
+      if (showDetail) cells.push(''); // kreslí se ručně (popisek + vektorový nákres)
+      if (showNote) cells.push(txt(r.note || ''));
+      cells.push(txt(`${formatNum(r.rowKg, 1)} kg`));
+      cells.push(''); // kreslí se čtvereček OK
+      return cells;
+    });
 
-      const matColIdx = columns.findIndex((c) => c.key === 'mat');
-      const detailColIdx = columns.findIndex((c) => c.key === 'detail');
-      const okColIdx = columns.findIndex((c) => c.key === 'ok');
+    // Součtový řádek CELKEM na konec těla tabulky (aby se neopakoval na každé stránce)
+    const totalRow = columns.map((c) => {
+      if (c.key === 'tyc') return txt('CELKEM');
+      if (c.key === 'ks') return txt(String(planData.totalPieces));
+      if (c.key === 'matLen') return txt('Délky = vnější rozměr L max');
+      if (c.key === 'kg') return txt(`${formatNum(planData.totalNetKg, 1)} kg`);
+      return '';
+    });
+    bodyRows.push(totalRow);
 
-      const rowMetas = rows.map((r, idx) => {
-        const prev = idx > 0 ? rows[idx - 1] : null;
-        return {
-          row: r,
-          isNewMaterialGroup: Boolean(
-            prev && (prev.material !== r.material || prev.profile !== r.profile)
-          ),
-          isDone: Boolean(checkedCuts[r.rowKey]),
-        };
-      });
-
-      const bodyRows = rowMetas.map(({ row: r }) => {
-        const mat = MATERIAL_MAP[r.material] || MATERIALS[0];
-        return columns.map((col) => {
-          switch (col.key) {
-            case 'tyc':
-              return txt(r.tyc);
-            case 'vyk':
-              return txt(r.vyk);
-            case 'pol':
-              return txt(r.pol);
-            case 'ks':
-              return String(r.ks);
-            case 'matLen':
-              return txt(`${r.profile} – ${r.length}`);
-            case 'mat':
-              return txt(mat.shortLabel);
-            case 'detail':
-              return '';
-            case 'note':
-              return txt(r.note || '');
-            case 'weight':
-              return txt(`${formatKgCz(r.rowKg)} kg`);
-            case 'ok':
-              return '';
-            default:
-              return '';
-          }
-        });
-      });
-
-      const middleSpan = 2 + (hasAnyDetail ? 1 : 0) + (hasAnyNote ? 1 : 0);
-      const totalRow = [
-        { content: txt('CELKEM'), colSpan: 3, styles: { halign: 'center', fontStyle: 'bold' } },
-        { content: String(totalQty), styles: { halign: 'center', fontStyle: 'bold' } },
-        {
-          content: txt('Délky = vnější rozměr L max'),
-          colSpan: middleSpan,
-          styles: { halign: 'left', fontStyle: 'normal', textColor: [71, 85, 105] },
-        },
-        {
-          content: txt(`${formatKgCz(totalKg)} kg`),
-          styles: { halign: 'right', fontStyle: 'bold' },
-        },
-        { content: '' },
-      ];
-      bodyRows.push(totalRow);
-
-      // Dynamické změření potřebné šířky textu, aby se řádky zbytečně nelámaly na 2 řádky
-      doc.setFont(fontName, 'bold');
-      doc.setFontSize(fontSize);
-      const maxMatLenW = Math.max(
-        38,
-        ...rows.map((r) => doc.getTextWidth(txt(`${r.profile} – ${r.length}`)) + 4)
-      );
-      const maxAngleChars = Math.max(0, ...rows.map((r) => String(r.angleNote || '').length));
-      const detailColW = isLandscape
-        ? maxAngleChars > 6
-          ? 44
-          : 36
-        : maxAngleChars > 6
-        ? 33
-        : 27;
-
-      const usableW = pageW - marginX * 2;
-      const wTyc = isLandscape ? 13 : 11;
-      const wVyk = isLandscape ? 17 : 13;
-      const wPol = isLandscape ? 12 : 10.5;
-      const wKs = isLandscape ? 11 : 9.5;
-      const wMat = isLandscape ? 23 : 18.5;
-      const wDetail = hasAnyDetail ? detailColW : 0;
-      const wWeight = isLandscape ? 26 : 21.5;
-      const wOk = isLandscape ? 11 : 9;
-
-      const fixedSum = wTyc + wVyk + wPol + wKs + wMat + wDetail + wWeight + wOk;
-      const flexSpace = Math.max(40, usableW - fixedSum);
-      const wMatLen = hasAnyNote
-        ? Math.min(Math.max(maxMatLenW, flexSpace * 0.58), flexSpace - 22)
-        : flexSpace;
-
-      const columnStyles = {};
-      columns.forEach((col, i) => {
-        if (col.key === 'tyc')
-          columnStyles[i] = { halign: 'center', fontStyle: 'bold', cellWidth: wTyc };
-        else if (col.key === 'vyk')
-          columnStyles[i] = { halign: 'center', cellWidth: wVyk };
-        else if (col.key === 'pol')
-          columnStyles[i] = { halign: 'center', fontStyle: 'bold', cellWidth: wPol };
-        else if (col.key === 'ks')
-          columnStyles[i] = { halign: 'center', fontStyle: 'bold', cellWidth: wKs };
-        else if (col.key === 'matLen')
-          columnStyles[i] = { halign: 'center', fontStyle: 'bold', cellWidth: wMatLen };
-        else if (col.key === 'mat')
-          columnStyles[i] = { halign: 'center', fontStyle: 'bold', cellWidth: wMat };
-        else if (col.key === 'detail')
-          columnStyles[i] = { halign: 'center', cellWidth: wDetail };
-        else if (col.key === 'note')
-          columnStyles[i] = { halign: 'left' };
-        else if (col.key === 'weight')
-          columnStyles[i] = { halign: 'right', fontStyle: 'bold', cellWidth: wWeight };
-        else if (col.key === 'ok')
-          columnStyles[i] = { halign: 'center', cellWidth: wOk };
-      });
-
-      const totalRowIndex = rows.length;
-
-      doc.autoTable({
-        startY,
-        margin: { top: marginTop, right: marginX, bottom: marginBottom, left: marginX },
-        tableWidth: usableW,
-        theme: 'plain',
-        styles: {
-          font: fontName,
-          fontSize,
-          textColor: [15, 23, 42],
-          cellPadding: { top: padV, right: 1.4, bottom: padV, left: 1.4 },
-          lineColor: [185, 195, 208],
-          lineWidth: 0.18,
-          valign: 'middle',
-          overflow: 'linebreak',
-        },
-        headStyles: {
-          font: fontName,
-          fontStyle: 'bold',
-          fontSize: Math.max(7.6, fontSize - 1.1),
-          textColor: [51, 65, 85],
-          fillColor: [255, 255, 255],
-          halign: 'center',
-          lineColor: [51, 65, 85],
-          lineWidth: { top: 0.4, bottom: 0.45, left: 0.18, right: 0.18 },
-        },
-        head: [columns.map((c) => txt(c.label))],
-        body: bodyRows,
-        columnStyles,
-        didParseCell: (data) => {
-          if (data.section === 'body' && data.row.index === totalRowIndex) {
-            data.cell.styles.lineColor = [51, 65, 85];
-            data.cell.styles.lineWidth = { top: 0.45, bottom: 0.45, left: 0.18, right: 0.18 };
-            data.cell.styles.cellPadding = { top: 1.8, right: 1.4, bottom: 1.8, left: 1.4 };
-          } else if (data.section === 'body' && data.row.index < rows.length) {
-            const meta = rowMetas[data.row.index];
-            if (meta?.isDone) {
-              data.cell.styles.textColor = [148, 163, 184];
+    doc.autoTable({
+      startY: margin + 8.5,
+      margin: { top: margin + 8.5, left: margin, right: margin, bottom: 9 },
+      head: [columns.map((c) => c.header)],
+      body: bodyRows,
+      theme: 'grid',
+      styles: {
+        font: fontName,
+        fontSize,
+        cellPadding: { top: cellPadV, bottom: cellPadV, left: 1.5, right: 1.5 },
+        textColor: [15, 23, 42],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.2,
+        valign: 'middle',
+        overflow: 'ellipsize',
+      },
+      headStyles: {
+        fillColor: [255, 255, 255],
+        textColor: [51, 65, 85],
+        fontStyle: 'bold',
+        fontSize: Math.max(7.6, fontSize - 1.1),
+        lineColor: [15, 23, 42],
+        lineWidth: 0.35,
+      },
+      columnStyles,
+      didParseCell: (data) => {
+        if (data.section === 'body') {
+          const isTotalRow = data.row.index === rows.length;
+          if (isTotalRow) {
+            data.cell.styles.fontStyle = 'bold';
+            data.cell.styles.fillColor = [248, 250, 252];
+            data.cell.styles.lineColor = [15, 23, 42];
+            if (columns[data.column.index]?.key === 'matLen') {
+              data.cell.styles.fontStyle = 'normal';
+              data.cell.styles.textColor = [71, 85, 105];
+              data.cell.styles.fontSize = Math.max(7.8, fontSize - 0.8);
             }
+            return;
           }
-        },
-        didDrawCell: (data) => {
-          if (data.section !== 'body' || data.row.index >= rows.length) return;
-          const meta = rowMetas[data.row.index];
-          const r = meta.row;
-
-          // 1) Výraznější vodorovná čára při změně materiálu nebo profilu
-          if (meta.isNewMaterialGroup) {
-            doc.setDrawColor(51, 65, 85);
-            doc.setLineWidth(0.55);
-            doc.line(data.cell.x, data.cell.y, data.cell.x + data.cell.width, data.cell.y);
+          const key = columns[data.column.index]?.key;
+          if (key === 'tyc' || key === 'pol' || key === 'ks' || key === 'mat' || key === 'matLen') {
+            data.cell.styles.fontStyle = 'bold';
           }
+        }
+      },
+      didDrawCell: (data) => {
+        if (data.section !== 'body') return;
+        const idx = data.row.index;
+        const isTotalRow = idx === rows.length;
 
-          // 2) Jemné barevné podtržení jakosti (šetří inkoust)
-          if (data.column.index === matColIdx) {
-            const mat = MATERIAL_MAP[r.material] || MATERIALS[0];
-            const [cr, cg, cb] = hexToRgb(mat.printUnderline);
-            const ulW = Math.min(13.5, data.cell.width - 3);
-            const cx = data.cell.x + data.cell.width / 2;
-            const ly = data.cell.y + data.cell.height - 0.7;
-            doc.setDrawColor(cr, cg, cb);
-            doc.setLineWidth(0.65);
-            doc.line(cx - ulW / 2, ly, cx + ulW / 2, ly);
-          }
+        if (isTotalRow) {
+          doc.setDrawColor(15, 23, 42);
+          doc.setLineWidth(0.45);
+          doc.line(data.cell.x, data.cell.y, data.cell.x + data.cell.width, data.cell.y);
+          return;
+        }
 
-          // 3) Vektorový nákres úhlu + popisek v buňce Detail
-          if (detailColIdx >= 0 && data.column.index === detailColIdx && r.angleNote) {
-            const geom = getAngleGeometry(r.angleNote, r.profile, r.lOrient, r.showHiddenEdge);
-            if (geom) {
-              const diagW = isLandscape ? 16 : 13.5;
-              const diagH = Math.min(4.3, data.cell.height - 1.2);
-              const ox = data.cell.x + data.cell.width - diagW - 1.2;
-              const oy = data.cell.y + (data.cell.height - diagH) / 2;
-              const sx = diagW / 80;
-              const sy = diagH / 24;
+        const r = rows[idx];
+        const prev = idx > 0 ? rows[idx - 1] : null;
 
-              doc.setFont(fontName, 'bold');
-              doc.setFontSize(Math.max(7.8, fontSize - 0.8));
-              doc.setTextColor(15, 23, 42);
-              doc.text(txt(r.angleNote), ox - 1.2, data.cell.y + data.cell.height / 2 + 1.0, {
-                align: 'right',
-              });
+        // 1) Výrazná vodorovná čára při změně profilu nebo materiálu
+        if (prev && (prev.material !== r.material || prev.profile !== r.profile)) {
+          doc.setDrawColor(30, 41, 59);
+          doc.setLineWidth(0.55);
+          doc.line(data.cell.x, data.cell.y, data.cell.x + data.cell.width, data.cell.y);
+        }
 
-              const pTL = [ox + geom.topLeft * sx, oy + 3 * sy];
-              const pTR = [ox + geom.topRight * sx, oy + 3 * sy];
-              const pBR = [ox + geom.botRight * sx, oy + 21 * sy];
-              const pBL = [ox + geom.botLeft * sx, oy + 21 * sy];
+        // 2) Barevné podtržení jakosti (šetří inkoust)
+        if (data.column.index === matColIdx) {
+          const mInfo = MATERIAL_MAP[r.material] || MATERIAL_MAP.S235JR;
+          const [rr, gg, bb] = mInfo.pdfRgb || [148, 163, 184];
+          doc.setDrawColor(rr, gg, bb);
+          doc.setLineWidth(0.7);
+          const padX = 2.4;
+          const uy = data.cell.y + data.cell.height - 1.1;
+          doc.line(data.cell.x + padX, uy, data.cell.x + data.cell.width - padX, uy);
+        }
 
-              doc.setDrawColor(15, 23, 42);
-              doc.setLineWidth(0.26);
-              doc.setLineDashPattern([], 0);
-              doc.line(pTL[0], pTL[1], pTR[0], pTR[1]);
-              doc.line(pTR[0], pTR[1], pBR[0], pBR[1]);
-              doc.line(pBR[0], pBR[1], pBL[0], pBL[1]);
-              doc.line(pBL[0], pBL[1], pTL[0], pTL[1]);
+        // 3) Vektorový nákres úhlu + popisek v buňce Detail (dle ČSN EN ISO 128)
+        if (detailColIdx >= 0 && data.column.index === detailColIdx && r.angleNote) {
+          const geom = getAngleGeometry(r.angleNote, r.profile, r.profileOrient);
+          if (geom) {
+            const diagW = isLandscape ? 16 : 13.5;
+            const diagH = Math.min(4.4, data.cell.height - 1.2);
+            const ox = data.cell.x + data.cell.width - diagW - 1.2;
+            const oy = data.cell.y + (data.cell.height - diagH) / 2;
+            const sx = diagW / 80;
+            const sy = diagH / 24;
 
-              if (geom.innerEdge) {
-                if (geom.innerEdge.dashed) {
-                  doc.setDrawColor(71, 85, 105);
-                  doc.setLineWidth(0.22);
-                  doc.setLineDashPattern([0.8, 0.6], 0);
-                } else {
-                  doc.setDrawColor(15, 23, 42);
-                  doc.setLineWidth(0.26);
-                  doc.setLineDashPattern([], 0);
-                }
-                doc.line(
-                  ox + geom.innerEdge.x1 * sx,
-                  oy + geom.innerEdge.y1 * sy,
-                  ox + geom.innerEdge.x2 * sx,
-                  oy + geom.innerEdge.y2 * sy
-                );
+            doc.setFont(fontName, 'bold');
+            doc.setFontSize(Math.max(7.6, fontSize - 0.9));
+            doc.setTextColor(15, 23, 42);
+            doc.text(txt(r.angleNote), ox - 1.2, data.cell.y + data.cell.height / 2 + 1.0, {
+              align: 'right',
+            });
+
+            const pTL = [ox + geom.topLeft * sx, oy + 3 * sy];
+            const pTR = [ox + geom.topRight * sx, oy + 3 * sy];
+            const pBR = [ox + geom.botRight * sx, oy + 21 * sy];
+            const pBL = [ox + geom.botLeft * sx, oy + 21 * sy];
+
+            doc.setDrawColor(15, 23, 42);
+            doc.setLineWidth(0.28);
+            doc.setLineDashPattern([], 0);
+            doc.line(pTL[0], pTL[1], pTR[0], pTR[1]);
+            doc.line(pTR[0], pTR[1], pBR[0], pBR[1]);
+            doc.line(pBR[0], pBR[1], pBL[0], pBL[1]);
+            doc.line(pBL[0], pBL[1], pTL[0], pTL[1]);
+
+            geom.lines.forEach((ln) => {
+              if (ln.style === 'dashed') {
+                doc.setDrawColor(71, 85, 105);
+                doc.setLineWidth(0.18);
+                doc.setLineDashPattern([0.9, 0.55], 0);
+              } else if (ln.style === 'dashdot') {
+                doc.setDrawColor(71, 85, 105);
+                doc.setLineWidth(0.16);
+                doc.setLineDashPattern([1.9, 0.55, 0.35, 0.55], 0);
+              } else {
+                doc.setDrawColor(15, 23, 42);
+                doc.setLineWidth(0.24);
                 doc.setLineDashPattern([], 0);
               }
-
-              doc.setDrawColor(220, 38, 38);
-              doc.setLineWidth(0.45);
-              if (geom.hasLeftCut) doc.line(pTL[0], pTL[1], pBL[0], pBL[1]);
-              if (geom.hasRightCut) doc.line(pTR[0], pTR[1], pBR[0], pBR[1]);
-            }
-          }
-
-          // 4) Čistý zaškrtávací čtvereček ve sloupci OK
-          if (data.column.index === okColIdx) {
-            const boxSize = Math.min(3.3, data.cell.height - 1.4);
-            const bx = data.cell.x + (data.cell.width - boxSize) / 2;
-            const by = data.cell.y + (data.cell.height - boxSize) / 2;
-            doc.setDrawColor(71, 85, 105);
-            doc.setLineWidth(0.25);
+              doc.line(ox + ln.x1 * sx, oy + ln.y1 * sy, ox + ln.x2 * sx, oy + ln.y2 * sy);
+            });
             doc.setLineDashPattern([], 0);
-            doc.rect(bx, by, boxSize, boxSize);
-            if (meta.isDone) {
-              doc.setDrawColor(15, 23, 42);
-              doc.setLineWidth(0.4);
-              doc.line(bx + 0.6, by + boxSize * 0.55, bx + boxSize * 0.42, by + boxSize - 0.5);
-              doc.line(bx + boxSize * 0.42, by + boxSize - 0.5, bx + boxSize - 0.5, by + 0.5);
-            }
+
+            doc.setDrawColor(220, 38, 38);
+            doc.setLineWidth(0.45);
+            if (geom.hasLeftCut) doc.line(pTL[0], pTL[1], pBL[0], pBL[1]);
+            if (geom.hasRightCut) doc.line(pTR[0], pTR[1], pBR[0], pBR[1]);
           }
+        }
 
-          doc.setDrawColor(185, 195, 208);
-          doc.setLineWidth(0.18);
-        },
-      });
-    }
+        // 4) Čtvereček OK
+        if (data.column.index === okColIdx) {
+          const boxSize = Math.min(3.4, data.cell.height - 1.6);
+          const bx = data.cell.x + (data.cell.width - boxSize) / 2;
+          const by = data.cell.y + (data.cell.height - boxSize) / 2;
+          doc.setDrawColor(100, 116, 139);
+          doc.setLineWidth(0.25);
+          doc.rect(bx, by, boxSize, boxSize);
+        }
+      },
+      didDrawPage: () => {
+        drawPageHeader();
+      },
+    });
 
-    // 3) EKONOMICKÁ REKAPITULACE
-    if (includeEconomy) {
-      const startY = drawSectionHeader(
-        'Ekonomická rekapitulace',
-        todayFormatted,
-        `Ceny: 6 m = ${price6m} Kč/kg • 12 m = ${price12m} Kč/kg • 15 m = ${price15m} Kč/kg • 1 řez = ${cutPrice} Kč`
-      );
-
-      const ecoBody = plan.groups.map((g) => {
-        const mat = MATERIAL_MAP[g.material] || MATERIALS[0];
-        return [
-          txt(g.profile),
-          txt(mat.shortLabel),
-          txt(`${formatKgCz(g.buyKg)} kg`),
-          txt(`${g.pricePerKg} Kč`),
-          txt(`${Math.round(g.materialCost).toLocaleString('cs-CZ')} Kč`),
-        ];
-      });
-
-      doc.autoTable({
-        startY,
-        margin: { top: marginTop, right: marginX, bottom: marginBottom, left: marginX },
-        theme: 'plain',
-        styles: {
-          font: fontName,
-          fontSize: 10,
-          textColor: [15, 23, 42],
-          cellPadding: { top: 2, right: 2.2, bottom: 2, left: 2.2 },
-          lineColor: [185, 195, 208],
-          lineWidth: 0.18,
-        },
-        headStyles: {
-          font: fontName,
-          fontStyle: 'bold',
-          fontSize: 8.5,
-          textColor: [51, 65, 85],
-          lineColor: [51, 65, 85],
-          lineWidth: { top: 0.4, bottom: 0.45, left: 0, right: 0 },
-        },
-        head: [['Profil', 'Jakost', 'Nákup kg', 'Kč/kg', 'Cena materiálu'].map(txt)],
-        body: ecoBody,
-        columnStyles: {
-          0: { fontStyle: 'bold' },
-          1: { halign: 'center', fontStyle: 'bold', cellWidth: 24 },
-          2: { halign: 'right', cellWidth: 28 },
-          3: { halign: 'right', cellWidth: 24 },
-          4: { halign: 'right', fontStyle: 'bold', cellWidth: 34 },
-        },
-      });
-
-      const boxY = doc.lastAutoTable.finalY + 5;
-      const boxGap = 4;
-      const boxW = (pageW - marginX * 2 - boxGap * 2) / 3;
-      const boxes = [
-        {
-          label: 'MATERIÁL',
-          val: `${Math.round(plan.totalMaterialCost).toLocaleString('cs-CZ')} Kč`,
-          boldBorder: false,
-        },
-        {
-          label: `ŘEZÁNÍ (${plan.totalCutsCount}×)`,
-          val: `${Math.round(plan.totalCutCost).toLocaleString('cs-CZ')} Kč`,
-          boldBorder: false,
-        },
-        {
-          label: 'CELKEM ZAKÁZKA',
-          val: `${Math.round(plan.grandTotalCost).toLocaleString('cs-CZ')} Kč`,
-          boldBorder: true,
-        },
-      ];
-
-      boxes.forEach((b, i) => {
-        const bx = marginX + i * (boxW + boxGap);
-        doc.setDrawColor(b.boldBorder ? 51 : 148, b.boldBorder ? 65 : 163, b.boldBorder ? 85 : 184);
-        doc.setLineWidth(b.boldBorder ? 0.55 : 0.25);
-        doc.rect(bx, boxY, boxW, 15);
-        doc.setFont(fontName, 'bold');
-        doc.setFontSize(7.5);
-        doc.setTextColor(71, 85, 105);
-        doc.text(txt(b.label), bx + 3, boxY + 5.2);
-        doc.setFontSize(12);
-        doc.setTextColor(15, 23, 42);
-        doc.text(txt(b.val), bx + 3, boxY + 12);
-      });
-    }
-
-    // Číslování stránek v dolním rohu
-    const totalPages = doc.getNumberOfPages();
-    for (let p = 1; p <= totalPages; p++) {
-      doc.setPage(p);
+    // Číslování stránek
+    const pageCount = doc.internal.getNumberOfPages();
+    for (let i = 1; i <= pageCount; i++) {
+      doc.setPage(i);
       doc.setFont(fontName, 'normal');
       doc.setFontSize(8);
       doc.setTextColor(100, 116, 139);
-      doc.text(txt(`Strana ${p} / ${totalPages}`), pageW - marginX, pageH - 3.2, {
-        align: 'right',
-      });
+      doc.text(txt(`Strana ${i} / ${pageCount}`), pageW - margin, pageH - 4, { align: 'right' });
     }
 
     return doc;
   };
 
-  const getPdfFileName = (tab) => {
-    const safeOrder = String(orderNumber || 'RIKVAN')
-      .trim()
-      .replace(/[^a-zA-Z0-9_-]+/g, '-');
-    const prefix =
-      tab === 'purchase'
-        ? 'Objednavka'
-        : tab === 'economy'
-        ? 'Ekonomika'
-        : tab === 'both'
-        ? 'Komplet'
-        : 'Rozpiska';
-    return `${prefix}_${safeOrder}.pdf`;
-  };
-
-  const handleExportPdf = async ({ mode = 'share', tab = previewTab } = {}) => {
-    if (plan.groups.length === 0) {
-      showToast('Nejdříve přidejte alespoň jednu položku.');
+  const handleDownloadOrSharePdf = async (mode = 'download') => {
+    if (planData.flatRows.length === 0) {
+      setErrorMsg('Nejprve zadejte alespoň jednu položku k řezání.');
       return;
     }
-
-    setIsGeneratingPdf(true);
+    setIsPdfGenerating(true);
     setErrorMsg('');
-
     try {
-      const doc = await buildPdfDocument(tab);
-      const filename = getPdfFileName(tab);
+      const doc = await buildPdfDocument();
+      const safeOrder = (orderNumber || 'zakazka').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const fileName = `Rozpiska_${safeOrder}.pdf`;
       const pdfBlob = doc.output('blob');
-      const pdfFile = new File([pdfBlob], filename, { type: 'application/pdf' });
+      const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
 
-      if (mode === 'share' && typeof navigator !== 'undefined' && navigator.share) {
-        const canShareFiles =
-          typeof navigator.canShare === 'function' && navigator.canShare({ files: [pdfFile] });
-
-        if (canShareFiles) {
-          try {
-            await navigator.share({
-              files: [pdfFile],
-              title: `RIKVAN – ${filename.replace(/\.pdf$/i, '')}`,
-              text: `RIKVAN Řezný Plán (${orderNumber}) – přiložený PDF soubor.`,
-            });
-            showToast(`PDF soubor „${filename}“ připraven k odeslání.`);
-            return;
-          } catch (shareErr) {
-            if (shareErr?.name === 'AbortError') return;
-          }
-        }
+      if (mode === 'share' && navigator.share && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+        await navigator.share({
+          title: `Rozpiska řezání ${orderNumber}`,
+          text: `Dílenská rozpiska ${orderNumber} (${planData.totalBars} tyčí, ${formatNum(
+            planData.totalBuyKg,
+            1
+          )} kg)`,
+          files: [pdfFile],
+        });
+        showToast('PDF soubor byl předán ke sdílení.');
+      } else {
+        downloadFile(fileName, pdfBlob, 'application/pdf');
+        showToast(`Soubor ${fileName} byl stažen.`);
       }
-
-      doc.save(filename);
-      showToast(`PDF soubor „${filename}“ byl stažen.`);
     } catch (err) {
-      setErrorMsg(err?.message || 'Nepodařilo se vygenerovat PDF soubor.');
+      if (err?.name !== 'AbortError') {
+        setErrorMsg(err?.message || 'Nepodařilo se vygenerovat PDF.');
+      }
     } finally {
-      setIsGeneratingPdf(false);
+      setIsPdfGenerating(false);
     }
   };
 
-  // ============================================================================
-  // EXPORTY, KOPÍROVÁNÍ A TISK
-  // ============================================================================
+  // ==========================================================================
+  // KOPIROVÁNÍ OBJEDNÁVKY & CNC EXPORT
+  // ==========================================================================
 
-  const copyPurchaseSummary = () => {
+  const copyOrderSummary = async () => {
     const lines = [
-      `OBJEDNÁVKA MATERIÁLU – Zakázka ${orderNumber}`,
+      `OBJEDNÁVKA HUTNÍHO MATERIÁLU – ${orderNumber}`,
+      `Datum: ${new Date().toLocaleDateString('cs-CZ')}`,
       '----------------------------------------',
-      ...plan.groups.map(
-        (g, idx) =>
-          `${idx + 1}. ${g.profile} (${MATERIAL_MAP[g.material]?.shortLabel || g.material}) – ${g.barCount} ks × ${g.nominalMeters} m (${g.totalMeters.toFixed(1)} m / ${g.buyKg.toFixed(1)} kg)`
-      ),
+      ...planData.groups.map((g) => {
+        const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
+        return `• ${g.profile} (${mInfo.shortLabel}): ${g.bars.length} ks × ${
+          g.selectedBarLen / 1000
+        } m (${formatNum(g.buyMeters, 1)} m / ${formatNum(g.buyKg, 1)} kg)`;
+      }),
       '----------------------------------------',
-      `CELKEM: ${plan.totalBars} ks tyčí • ${plan.totalBuyKg.toFixed(1)} kg`,
-      supplierNote ? `Poznámka: ${supplierNote}` : '',
-    ].filter(Boolean);
-
-    navigator.clipboard?.writeText(lines.join('\n'));
-    showToast('Objednávka zkopírována do schránky.');
+      `CELKEM: ${planData.totalBars} ks tyčí • ${formatNum(planData.totalBuyKg, 1)} kg`,
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedOrder(true);
+      showToast('Objednávka zkopírována do schránky.');
+      setTimeout(() => setCopiedOrder(false), 2000);
+    } catch {
+      setErrorMsg('Kopírování do schránky prohlížeč zablokoval.');
+    }
   };
 
-  const downloadFile = (filename, content, mimeType) => {
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
-
-  const exportPurchaseCsv = () => {
-    const header = 'Profil;Jakost;Ks tyci;Delka tyce (m);Celkem (m);Hmotnost (kg);Cena (Kc)\n';
-    const rows = plan.groups
-      .map(
-        (g) =>
-          `${g.profile};${MATERIAL_MAP[g.material]?.shortLabel || g.material};${g.barCount};${g.nominalMeters};${g.totalMeters.toFixed(1)};${g.buyKg.toFixed(1)};${Math.round(g.materialCost)}`
-      )
+  const exportOrderCsv = () => {
+    const head = 'Zakazka;Profil;Jakost;PocetTyci;DelkaTyce_m;Celkem_m;Hmotnost_kg\n';
+    const body = planData.groups
+      .map((g) => {
+        const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
+        return `${orderNumber};${g.profile};${mInfo.shortLabel};${g.bars.length};${
+          g.selectedBarLen / 1000
+        };${g.buyMeters.toFixed(1).replace('.', ',')};${g.buyKg.toFixed(1).replace('.', ',')}`;
+      })
       .join('\n');
-    downloadFile(
-      `objednavka-${orderNumber || 'rikvan'}.csv`,
-      '\uFEFF' + header + rows,
-      'text/csv;charset=utf-8'
-    );
-    showToast('Soubor Excel CSV byl stažen.');
+    downloadFile(`objednavka-${orderNumber}.csv`, '\uFEFF' + head + body, 'text/csv;charset=utf-8');
   };
 
   const exportCncFile = (format) => {
     const flatCuts = [];
-    plan.groups.forEach((g) => {
+    planData.groups.forEach((g) => {
+      const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
       g.bars.forEach((b) => {
         b.cuts.forEach((c, idx) => {
           flatCuts.push({
             zakazka: orderNumber,
             profil: g.profile,
-            jakost: MATERIAL_MAP[g.material]?.shortLabel || g.material,
+            jakost: mInfo.shortLabel,
             tycCislo: b.index,
-            delkaTyceMm: b.barLengthMm,
+            delkaTyceMm: b.actualLength,
             rezPoradi: idx + 1,
             delkaKusuMm: c.length,
             vykres: c.drawing,
             pozice: c.position,
             uhel: c.angleNote,
-            polohaL: isLProfile(g.profile) ? c.lOrient : '',
+            polohaProfilu: c.angleNote ? getProfileOrientLabel(g.profile, c.profileOrient) : '',
             poznamka: c.note,
           });
         });
@@ -2301,282 +2032,227 @@ export default function App() {
       );
     } else if (format === 'csv') {
       const head =
-        'Zakazka;Profil;Jakost;Tyc;DelkaTyce_mm;Poradi;DelkaKusu_mm;Vykres;Pozice;Uhel;PolohaL;Poznamka\n';
+        'Zakazka;Profil;Jakost;Tyc;DelkaTyce_mm;Poradi;DelkaKusu_mm;Vykres;Pozice;Uhel;PolohaProfilu;Poznamka\n';
       const body = flatCuts
         .map(
           (r) =>
-            `${r.zakazka};${r.profil};${r.jakost};${r.tycCislo};${r.delkaTyceMm};${r.rezPoradi};${r.delkaKusuMm};${r.vykres};${r.pozice};${r.uhel};${r.polohaL};${r.poznamka}`
+            `${r.zakazka};${r.profil};${r.jakost};${r.tycCislo};${r.delkaTyceMm};${r.rezPoradi};${r.delkaKusuMm};${r.vykres};${r.pozice};${r.uhel};${r.polohaProfilu};${r.poznamka}`
         )
         .join('\n');
       downloadFile(`cnc-plan-${orderNumber}.csv`, '\uFEFF' + head + body, 'text/csv;charset=utf-8');
     } else {
-      const txt = flatCuts
-        .map(
+      const lines = [
+        `CNC ŘEZNÝ PLÁN – ${orderNumber}`,
+        `Celkem řezů: ${planData.totalCuts} | Tyčí: ${planData.totalBars}`,
+        '====================================================',
+        ...flatCuts.map(
           (r) =>
-            `TYČ #${r.tycCislo} (${r.profil} ${r.jakost}) -> ${r.delkaKusuMm} mm | ${r.vykres}/${r.pozice} ${r.uhel} ${r.poznamka}`
-        )
-        .join('\n');
-      downloadFile(`cnc-plan-${orderNumber}.txt`, txt, 'text/plain;charset=utf-8');
+            `Tyč #${r.tycCislo} | ${r.profil} (${r.jakost}) | ${r.delkaKusuMm} mm | Pol. ${
+              r.pozice || '-'
+            } | ${r.uhel || '90°'} ${r.polohaProfilu ? `[${r.polohaProfilu}]` : ''} | ${r.poznamka}`
+        ),
+      ];
+      downloadFile(`cnc-plan-${orderNumber}.txt`, lines.join('\n'), 'text/plain;charset=utf-8');
     }
-    showToast(`CNC soubor (${format.toUpperCase()}) byl vygenerován.`);
     setIsCncModalOpen(false);
+    showToast(`CNC soubor (${format.toUpperCase()}) byl stažen.`);
   };
 
-  const handlePrintA4 = () => {
-    window.print();
-  };
+  // ==========================================================================
+  // RENDER: REŽIM TISKU A DÍLENSKÉ ROZPISKY A4
+  // ==========================================================================
 
-  // ============================================================================
-  // 6. NÁHLED TISKU A4 (PLNÁ ŠÍŘKA/VÝŠKA STRÁNKY, ČITELNOST 60+, FUNKČNÍ ŠÍŘKA)
-  // ============================================================================
-
-  if (view === 'print') {
-    const showPurchase = previewTab === 'both' || previewTab === 'purchase';
-    const showWorkshop = previewTab === 'both' || previewTab === 'workshop';
-    const showEconomy = previewTab === 'both' || previewTab === 'economy';
-    const { hasAnyDetail, hasAnyNote } = workshopRows;
-    const footerMiddleColSpan = 2 + (hasAnyDetail ? 1 : 0) + (hasAnyNote ? 1 : 0);
-
-    const pdfBtnColor =
-      previewTab === 'purchase'
-        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-        : previewTab === 'economy'
-        ? 'bg-slate-700 hover:bg-slate-800 text-white'
-        : 'bg-indigo-600 hover:bg-indigo-700 text-white';
-
-    // Vizuální rozměr náhledu papíru na obrazovce podle zvolené orientace
-    const sheetContainerWidth =
-      printOrientation === 'landscape' ? 'max-w-[1160px]' : 'max-w-[820px]';
+  if (viewMode === 'report') {
+    const todayStr = new Date().toLocaleDateString('cs-CZ');
+    const sheetMaxWidth = printOrientation === 'landscape' ? 'max-w-[1160px]' : 'max-w-[820px]';
 
     return (
-      <div className="print-root min-h-screen bg-slate-100 text-slate-900 pb-12 print:min-h-0 print:h-auto print:bg-white print:pb-0">
-        {toastMsg && (
-          <div className="fixed bottom-4 right-4 z-50 bg-slate-700 text-white px-4 py-2.5 rounded-xl shadow-lg text-xs font-bold flex items-center gap-2 print:hidden">
-            <Check className="w-4 h-4 text-emerald-400" />
-            {toastMsg}
-          </div>
-        )}
+      <div className="min-h-screen print:min-h-0 bg-slate-100 print:bg-white text-slate-900 pb-10 print:pb-0">
+        {/* Horní lišta reportu (netiskne se) */}
+        <div className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-3 sm:px-5 py-2.5">
+          <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setViewMode('editor')}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-sm font-bold text-slate-700 hover:bg-slate-100 transition"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Zpět
+            </button>
 
-        {/* Kompaktní horní lišta (při tisku skrytá) */}
-        <div className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-3 py-2 print:hidden shadow-sm">
-          <div className="max-w-5xl mx-auto space-y-2">
-            <div className="flex items-center justify-between gap-1.5">
-              <button
-                onClick={() => setView('editor')}
-                className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs inline-flex items-center gap-1.5"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Zpět
-              </button>
-              <div className="flex items-center gap-1.5">
-                <button
-                  disabled={isGeneratingPdf}
-                  onClick={() => handleExportPdf({ mode: 'share', tab: previewTab })}
-                  className={`h-8 px-3 rounded-lg font-bold text-xs inline-flex items-center gap-1.5 shadow-sm disabled:opacity-60 ${pdfBtnColor}`}
-                >
-                  {isGeneratingPdf ? (
-                    <span className="w-3.5 h-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
-                  ) : (
-                    <Send className="w-3.5 h-3.5" />
-                  )}
-                  {isGeneratingPdf ? 'Tvořím PDF…' : 'Odeslat PDF'}
-                </button>
-                <button
-                  onClick={handlePrintA4}
-                  className="h-8 px-2.5 rounded-lg border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs inline-flex items-center gap-1.5"
-                >
-                  <Printer className="w-3.5 h-3.5 text-slate-600" />
-                  Tisk A4
-                </button>
-                <button
-                  onClick={() => setIsCncModalOpen(true)}
-                  className="h-8 px-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5"
-                >
-                  <Cpu className="w-3.5 h-3.5" />
-                  CNC
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-lg">
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
               {[
-                { id: 'both', label: 'Vše' },
-                { id: 'purchase', label: 'Objednávka' },
+                { id: 'all', label: 'Vše' },
+                { id: 'order', label: 'Objednávka' },
                 { id: 'workshop', label: 'Dílna' },
                 { id: 'economy', label: 'Ekonomika' },
-              ].map((tab) => (
+              ].map((t) => (
                 <button
-                  key={tab.id}
-                  onClick={() => setPreviewTab(tab.id)}
-                  className={`h-7 rounded-md text-xs font-bold transition ${
-                    previewTab === tab.id
-                      ? 'bg-indigo-600 text-white shadow-sm'
+                  key={t.id}
+                  type="button"
+                  onClick={() => setReportTab(t.id)}
+                  className={`h-8 px-3 rounded-lg text-xs sm:text-sm font-bold transition ${
+                    reportTab === t.id
+                      ? 'bg-indigo-600 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {tab.label}
+                  {t.label}
                 </button>
               ))}
             </div>
 
-            {errorMsg && (
-              <div className="px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center justify-between gap-2">
-                <span>{errorMsg}</span>
-                <button onClick={() => setErrorMsg('')} className="text-rose-500">
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={isPdfGenerating}
+                onClick={() => handleDownloadOrSharePdf('share')}
+                className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
+              >
+                {isPdfGenerating ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                Odeslat PDF
+              </button>
+              <button
+                type="button"
+                disabled={isPdfGenerating}
+                onClick={() => handleDownloadOrSharePdf('download')}
+                className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Stáhnout PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsCncModalOpen(true)}
+                className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 transition"
+              >
+                <Cpu className="w-3.5 h-3.5" />
+                CNC
+              </button>
+            </div>
           </div>
         </div>
 
-        <div
-          className={`${sheetContainerWidth} mx-auto p-3 sm:p-5 space-y-5 transition-all duration-200 print:max-w-none print:p-0 print:space-y-0`}
-        >
-          {/* 1. OBJEDNÁVKA MATERIÁLU */}
-          {showPurchase && (
-            <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 print:border-0 print:rounded-none print:shadow-none print:p-0">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b-2 border-slate-700">
-                <div>
-                  <h2 className="text-base sm:text-lg font-extrabold text-slate-900">
-                    OBJEDNÁVKA MATERIÁLU – {orderNumber}
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Sumárum hutního materiálu k objednání u dodavatele • {todayFormatted}
-                  </p>
+        {/* Hlášky v reportu */}
+        {(errorMsg || toastMsg) && (
+          <div className="no-print max-w-6xl mx-auto px-3 pt-3">
+            {errorMsg && (
+              <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl px-3.5 py-2.5 text-xs font-semibold flex items-center justify-between gap-2">
+                <span>{errorMsg}</span>
+                <button type="button" onClick={() => setErrorMsg('')}>
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+            {toastMsg && (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-3.5 py-2.5 text-xs font-semibold">
+                {toastMsg}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className={`${sheetMaxWidth} mx-auto px-2 sm:px-4 pt-4 print:p-0 print:max-w-none space-y-5`}>
+          {/* SEKCE: OBJEDNÁVKA */}
+          {(reportTab === 'all' || reportTab === 'order') && (
+            <div className="bg-white rounded-2xl print:rounded-none border border-slate-200 print:border-0 p-4 sm:p-6 print:p-0 shadow-xs print:shadow-none">
+              <div className="flex items-baseline justify-between border-b-2 border-slate-900 pb-2 mb-3">
+                <div className="flex items-baseline gap-3">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                    Objednávka hutního materiálu
+                  </span>
+                  <span className="text-lg font-black text-slate-900">{orderNumber}</span>
                 </div>
-                <div className="flex items-center gap-1.5 print:hidden">
-                  <button
-                    onClick={copyPurchaseSummary}
-                    className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    Kopírovat
-                  </button>
-                  <button
-                    onClick={exportPurchaseCsv}
-                    className="h-8 px-2.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold inline-flex items-center gap-1"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    CSV
-                  </button>
-                  <button
-                    disabled={isGeneratingPdf}
-                    onClick={() => handleExportPdf({ mode: 'download', tab: 'purchase' })}
-                    className="h-8 px-2.5 rounded-lg border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1"
-                  >
-                    <FileText className="w-3.5 h-3.5" />
-                    Stáhnout PDF
-                  </button>
-                </div>
+                <span className="text-xs font-semibold text-slate-500">{todayStr}</span>
               </div>
 
-              <div className="overflow-x-auto print:overflow-visible mt-3">
-                <table className="w-full text-left text-xs sm:text-sm border-collapse">
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-700 text-[11px] uppercase text-slate-600">
-                      <th className="py-2 pr-2">#</th>
-                      <th className="py-2 pr-2">Profil &amp; Jakost</th>
-                      <th className="py-2 pr-2">Objednat</th>
-                      <th className="py-2 pr-2 text-right">Celkem m</th>
-                      <th className="py-2 text-right">Hmotnost</th>
+                    <tr className="border-b-2 border-slate-800 text-[11px] uppercase text-slate-600">
+                      <th className="py-2 px-2 text-left">Profil</th>
+                      <th className="py-2 px-2 text-center">Jakost</th>
+                      <th className="py-2 px-2 text-center">Objednat tyčí</th>
+                      <th className="py-2 px-2 text-right">Celkem metrů</th>
+                      <th className="py-2 px-2 text-right">Hmotnost</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {plan.groups.map((g, idx) => {
-                      const mat = MATERIAL_MAP[g.material] || MATERIALS[0];
+                  <tbody>
+                    {planData.groups.map((g) => {
+                      const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
                       return (
-                        <tr key={g.key}>
-                          <td className="py-2 pr-2 text-slate-500 font-semibold whitespace-nowrap">
-                            {idx + 1}.
-                          </td>
-                          <td className="py-2 pr-2 whitespace-nowrap">
-                            <span className="font-bold text-slate-900">{g.profile}</span>
+                        <tr key={g.key} className="border-b border-slate-200">
+                          <td className="py-2 px-2 font-bold text-slate-900">{g.profile}</td>
+                          <td className="py-2 px-2 text-center font-bold">
                             <span
-                              className="ml-2 inline-block px-1 font-extrabold text-[11px] text-slate-900"
-                              style={{ borderBottom: `2.5px solid ${mat.printUnderline}` }}
+                              className="inline-block px-1 pb-0.5 border-b-2"
+                              style={{ borderBottomColor: mInfo.printUnderline }}
                             >
-                              {mat.shortLabel}
+                              {mInfo.shortLabel}
                             </span>
                           </td>
-                          <td className="py-2 pr-2 whitespace-nowrap">
-                            <span className="font-extrabold text-slate-900">
-                              {g.barCount} ks × {g.nominalMeters} m
-                            </span>
-                            <span className="text-[11px] text-slate-500 ml-1.5">
-                              {g.getsExtra
-                                ? `(+${g.effectiveAllowance} mm)`
-                                : '(přesná délka)'}
-                            </span>
+                          <td className="py-2 px-2 text-center font-extrabold text-slate-900">
+                            {g.bars.length} ks × {g.selectedBarLen / 1000} m
                           </td>
-                          <td className="py-2 pr-2 text-right font-semibold whitespace-nowrap">
-                            {g.totalMeters.toFixed(1).replace('.', ',')} m
-                          </td>
-                          <td className="py-2 text-right font-bold text-slate-900 whitespace-nowrap">
-                            {formatKgCz(g.buyKg)} kg
+                          <td className="py-2 px-2 text-right">{formatNum(g.buyMeters, 1)} m</td>
+                          <td className="py-2 px-2 text-right font-bold">
+                            {formatNum(g.buyKg, 1)} kg
                           </td>
                         </tr>
                       );
                     })}
+                    <tr className="bg-slate-50 font-extrabold border-t-2 border-slate-800">
+                      <td colSpan={2} className="py-2 px-2">
+                        CELKEM K NÁKUPU
+                      </td>
+                      <td className="py-2 px-2 text-center">{planData.totalBars} ks tyčí</td>
+                      <td className="py-2 px-2 text-right">
+                        {formatNum(
+                          planData.groups.reduce((s, g) => s + g.buyMeters, 0),
+                          1
+                        )}{' '}
+                        m
+                      </td>
+                      <td className="py-2 px-2 text-right">
+                        {formatNum(planData.totalBuyKg, 1)} kg
+                      </td>
+                    </tr>
                   </tbody>
                 </table>
               </div>
-
-              <div className="mt-3 px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 print:bg-white print:rounded-none flex items-center justify-between text-xs sm:text-sm font-extrabold text-slate-900">
-                <span>CELKEM K OBJEDNÁNÍ ({plan.groups.length} položek)</span>
-                <span>
-                  {plan.totalBars} ks tyčí • {formatKgCz(plan.totalBuyKg)} kg
-                </span>
-              </div>
-
-              <div className="mt-4">
-                <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">
-                  Poznámka pro dodavatele (atest, doprava, termín)
-                </label>
-                <textarea
-                  rows={2}
-                  value={supplierNote}
-                  onChange={(e) => setSupplierNote(e.target.value)}
-                  placeholder="Např. Požadujeme atest 3.1..."
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs sm:text-sm text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 print:hidden"
-                />
-                {supplierNote && (
-                  <p className="hidden print:block text-sm text-slate-800 font-medium whitespace-pre-wrap">
-                    {supplierNote}
-                  </p>
-                )}
-              </div>
-            </section>
+            </div>
           )}
 
-          {/* 2. ÚSPORNÁ DÍLENSKÁ ROZPISKA (PLNÁ PLOCHA A4 + ZŘETELNÉ PŘEPÍNÁNÍ ORIENTACE) */}
-          {showWorkshop && (
-            <section
-              className={`bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 print:border-0 print:rounded-none print:shadow-none print:p-0 ${
-                showPurchase ? 'print-sheet-break' : ''
+          {/* SEKCE: DÍLENSKÁ ROZPISKA */}
+          {(reportTab === 'all' || reportTab === 'workshop') && (
+            <div
+              className={`bg-white rounded-2xl print:rounded-none border border-slate-200 print:border-0 p-3.5 sm:p-5 print:p-0 shadow-xs print:shadow-none ${
+                reportTab === 'all' ? 'print-break-before' : ''
               }`}
             >
-              {/* Světlý panel akcí (jen na obrazovce, netiskne se) */}
-              <div className="mb-4 pb-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 print:hidden">
+              {/* Ovládání rozpisky – jen tlačítko Tisk A4, orientace a sloučení (netiskne se) */}
+              <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-200">
                 <div className="flex flex-wrap items-center gap-2">
                   <button
-                    onClick={handlePrintA4}
-                    className="h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 transition"
+                    type="button"
+                    onClick={() => window.print()}
+                    className="h-9 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 transition"
                   >
-                    <Printer className="w-3.5 h-3.5 text-slate-600" />
+                    <Printer className="w-4 h-4 text-slate-600" />
                     Tisk A4 ({printOrientation === 'landscape' ? 'na šířku' : 'na výšku'})
                   </button>
 
-                  <div className="inline-flex bg-slate-100 border border-slate-200 p-0.5 rounded-lg">
+                  <div className="inline-flex bg-slate-100 border border-slate-200 p-0.5 rounded-xl">
                     <button
                       type="button"
-                      onClick={() => {
-                        setPrintOrientation('portrait');
-                        showToast('Nastaven tisk i PDF: A4 na výšku (210 × 297 mm).');
-                      }}
-                      className={`h-7 px-2.5 rounded-md text-xs font-bold transition ${
+                      onClick={() => setPrintOrientation('portrait')}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-bold transition ${
                         printOrientation === 'portrait'
-                          ? 'bg-slate-700 text-white shadow-sm'
+                          ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
@@ -2584,13 +2260,10 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setPrintOrientation('landscape');
-                        showToast('Nastaven tisk i PDF: A4 na šířku (297 × 210 mm).');
-                      }}
-                      className={`h-7 px-2.5 rounded-md text-xs font-bold transition ${
+                      onClick={() => setPrintOrientation('landscape')}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-bold transition ${
                         printOrientation === 'landscape'
-                          ? 'bg-slate-700 text-white shadow-sm'
+                          ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
@@ -2599,426 +2272,498 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="inline-flex bg-slate-100 border border-slate-200 p-0.5 rounded-lg">
-                    <button
-                      onClick={() => setWorkshopRowMode('grouped')}
-                      className={`h-7 px-2.5 rounded-md text-xs font-bold transition ${
-                        workshopRowMode === 'grouped'
-                          ? 'bg-indigo-600 text-white shadow-sm'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Sloučené kusy
-                    </button>
-                    <button
-                      onClick={() => setWorkshopRowMode('single')}
-                      className={`h-7 px-2.5 rounded-md text-xs font-bold transition ${
-                        workshopRowMode === 'single'
-                          ? 'bg-indigo-600 text-white shadow-sm'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Po 1 ks
-                    </button>
-                  </div>
-
+                <div className="inline-flex bg-slate-100 border border-slate-200 p-0.5 rounded-xl">
                   <button
-                    disabled={isGeneratingPdf}
-                    onClick={() => handleExportPdf({ mode: 'download', tab: 'workshop' })}
-                    className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    type="button"
+                    onClick={() => setWorkshopMode('grouped')}
+                    className={`h-8 px-3 rounded-lg text-xs font-bold transition ${
+                      workshopMode === 'grouped'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    Stáhnout PDF
+                    Sloučené kusy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWorkshopMode('single')}
+                    className={`h-8 px-3 rounded-lg text-xs font-bold transition ${
+                      workshopMode === 'single'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Po 1 ks
                   </button>
                 </div>
               </div>
 
-              {/* Kompaktní tisková hlavička: jen Rozpiska řezání, Zakázka a Datum */}
-              <div className="flex flex-wrap items-baseline justify-between gap-2 pb-1.5 mb-2 border-b-2 border-slate-700">
-                <div className="flex items-baseline gap-3 flex-wrap">
-                  <span className="text-xs font-extrabold uppercase tracking-widest text-slate-600">
-                    Rozpiska řezání
+              {/* Čisté záhlaví dílenské rozpisky */}
+              <div className="flex flex-wrap items-baseline justify-between gap-2 pb-1.5 mb-2 border-b-2 border-slate-900">
+                <div className="flex items-baseline gap-3">
+                  <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-600">
+                    ROZPISKA ŘEZÁNÍ
                   </span>
-                  <span className="text-xl print:text-lg font-black text-slate-900 tracking-tight">
-                    {orderNumber}
-                  </span>
+                  <span className="text-lg font-black text-slate-950">{orderNumber}</span>
                 </div>
-                <span className="text-xs font-bold text-slate-700 whitespace-nowrap">
-                  {todayFormatted}
-                </span>
+                <span className="text-xs font-semibold text-slate-600">{todayStr}</span>
               </div>
 
-              {/* Úsporná dílenská tabulka přes 100 % šířky bez prázdných sloupců */}
-              <div className="overflow-x-auto print:overflow-visible">
-                <table className="print-workshop-table w-full border-collapse border-y-2 border-slate-700 text-[13.5px] bg-white">
+              {/* Dílenská tabulka */}
+              <div className="overflow-x-auto">
+                <table
+                  className="w-full border-collapse border-t-[1.5px] border-b-[1.5px] border-slate-900 bg-white"
+                  style={{ fontSize: adaptivePrintSizing.fontSize }}
+                >
                   <thead>
-                    <tr className="border-b-[1.5px] border-slate-700 text-[11px] font-extrabold uppercase tracking-wide text-slate-700 bg-white">
-                      <th className="py-1.5 px-2 text-center border-r border-slate-300 whitespace-nowrap">
-                        Tyč
+                    <tr className="border-b-[1.5px] border-slate-900 text-[10.5px] font-extrabold uppercase tracking-wide text-slate-700">
+                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">
+                        TYČ
                       </th>
-                      <th className="py-1.5 px-2 text-center border-r border-slate-300 whitespace-nowrap">
-                        Vyk.
+                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">
+                        VYK.
                       </th>
-                      <th className="py-1.5 px-2 text-center border-r border-slate-300 whitespace-nowrap">
-                        Pol.
+                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">
+                        POL.
                       </th>
-                      <th className="py-1.5 px-2 text-center border-r border-slate-300 whitespace-nowrap">
+                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">
                         KS
                       </th>
-                      <th className="py-1.5 px-2 text-center border-r border-slate-300 whitespace-nowrap">
-                        Materiál – Délka (mm)
+                      <th className="py-1.5 px-2 text-center whitespace-nowrap border-r border-slate-200">
+                        MATERIÁL – DÉLKA (MM)
                       </th>
-                      <th className="py-1.5 px-2 text-center border-r border-slate-300 whitespace-nowrap">
-                        Mat.
+                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">
+                        MAT.
                       </th>
-                      {hasAnyDetail && (
-                        <th className="py-1.5 px-2 text-center border-r border-slate-300 whitespace-nowrap">
-                          Detail
+                      {planData.hasAnyAngle && (
+                        <th className="py-1.5 px-2 text-center whitespace-nowrap border-r border-slate-200">
+                          DETAIL
                         </th>
                       )}
-                      {hasAnyNote && (
-                        <th className="py-1.5 px-2 text-center border-r border-slate-300 whitespace-nowrap">
-                          Poznámka
+                      {planData.hasAnyNote && (
+                        <th className="py-1.5 px-2 text-left whitespace-nowrap border-r border-slate-200">
+                          POZNÁMKA
                         </th>
                       )}
-                      <th className="py-1.5 px-2 text-center border-r border-slate-300 whitespace-nowrap">
-                        Hmotnost
+                      <th className="py-1.5 px-1.5 text-right whitespace-nowrap border-r border-slate-200">
+                        HMOTNOST
                       </th>
-                      <th className="py-1.5 px-2 text-center whitespace-nowrap">OK</th>
+                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap">OK</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {workshopRows.rows.map((r, idx) => {
-                      const prev = idx > 0 ? workshopRows.rows[idx - 1] : null;
+                    {planData.flatRows.map((r, idx) => {
+                      const prev = idx > 0 ? planData.flatRows[idx - 1] : null;
                       const isNewMaterialGroup =
                         prev && (prev.material !== r.material || prev.profile !== r.profile);
-                      const mat = MATERIAL_MAP[r.material] || MATERIALS[0];
-                      const isDone = Boolean(checkedCuts[r.rowKey]);
+                      const mInfo = MATERIAL_MAP[r.material] || MATERIAL_MAP.S235JR;
+                      const isChecked = Boolean(checkedRows[r.rowKey]);
 
                       return (
                         <tr
                           key={r.rowKey}
-                          className={`bg-white ${isDone ? 'text-slate-400 line-through' : 'text-slate-900'} ${
-                            isNewMaterialGroup
-                              ? 'border-t-2 border-t-slate-700'
-                              : 'border-t border-t-slate-300'
-                          }`}
+                          className={`border-b border-slate-300 ${
+                            isNewMaterialGroup ? 'border-t-2 border-t-slate-700' : ''
+                          } ${isChecked ? 'text-slate-400 line-through' : 'text-slate-900'}`}
                         >
-                          <td className="py-1.5 px-2 text-center font-extrabold border-r border-slate-300 whitespace-nowrap">
+                          <td
+                            className="text-center font-extrabold whitespace-nowrap border-r border-slate-200"
+                            style={{ padding: adaptivePrintSizing.cellPad }}
+                          >
                             {r.tyc}
                           </td>
-                          <td className="py-1.5 px-2 text-center border-r border-slate-300 whitespace-nowrap">
+                          <td
+                            className="text-center whitespace-nowrap border-r border-slate-200"
+                            style={{ padding: adaptivePrintSizing.cellPad }}
+                          >
                             {r.vyk}
                           </td>
-                          <td className="py-1.5 px-2 text-center font-bold border-r border-slate-300 whitespace-nowrap">
+                          <td
+                            className="text-center font-bold whitespace-nowrap border-r border-slate-200"
+                            style={{ padding: adaptivePrintSizing.cellPad }}
+                          >
                             {r.pol}
                           </td>
-                          <td className="py-1.5 px-2 text-center font-bold border-r border-slate-300 whitespace-nowrap">
+                          <td
+                            className="text-center font-extrabold whitespace-nowrap border-r border-slate-200"
+                            style={{ padding: adaptivePrintSizing.cellPad }}
+                          >
                             {r.ks}
                           </td>
-                          <td className="py-1.5 px-2 text-center border-r border-slate-300 whitespace-nowrap">
+                          <td
+                            className="text-center whitespace-nowrap border-r border-slate-200"
+                            style={{ padding: adaptivePrintSizing.cellPad }}
+                          >
                             <span className="font-semibold">{r.profile}</span>
                             <span className="mx-1.5 text-slate-400">–</span>
-                            <span className="font-extrabold text-[14.5px] print:text-[1em]">
-                              {r.length}
-                            </span>
+                            <span className="font-black text-[1.06em]">{r.length}</span>
                           </td>
-                          <td className="py-1.5 px-2 text-center border-r border-slate-300 whitespace-nowrap">
+                          <td
+                            className="text-center font-extrabold whitespace-nowrap border-r border-slate-200"
+                            style={{ padding: adaptivePrintSizing.cellPad }}
+                          >
                             <span
-                              className="inline-block px-1 pb-0.5 text-xs print:text-[0.95em] font-extrabold leading-tight"
-                              style={{ borderBottom: `2.5px solid ${mat.printUnderline}` }}
+                              className="inline-block px-1 pb-0.5 border-b-[2.5px] leading-tight"
+                              style={{ borderBottomColor: mInfo.printUnderline }}
                             >
-                              {mat.shortLabel}
+                              {mInfo.shortLabel}
                             </span>
                           </td>
-                          {hasAnyDetail && (
-                            <td className="py-1.5 px-2 text-center border-r border-slate-300 whitespace-nowrap">
-                              <div className="inline-flex items-center justify-center gap-1.5">
-                                {r.angleNote && (
-                                  <span className="font-bold text-xs print:text-[0.92em] min-w-[34px] text-right">
+                          {planData.hasAnyAngle && (
+                            <td
+                              className="text-center whitespace-nowrap border-r border-slate-200"
+                              style={{ padding: adaptivePrintSizing.cellPad }}
+                            >
+                              {r.angleNote ? (
+                                <div className="inline-flex items-center justify-center gap-1.5">
+                                  <span className="font-bold text-[0.92em] min-w-[34px] text-right">
                                     {r.angleNote}
                                   </span>
-                                )}
-                                <AngleSvgPreview
-                                  angleNote={r.angleNote}
-                                  showHiddenEdge={r.showHiddenEdge}
-                                  profile={r.profile}
-                                  lOrient={r.lOrient}
-                                />
-                              </div>
+                                  <AngleSvgPreview
+                                    angleNote={r.angleNote}
+                                    profile={r.profile}
+                                    profileOrient={r.profileOrient}
+                                  />
+                                </div>
+                              ) : null}
                             </td>
                           )}
-                          {hasAnyNote && (
-                            <td className="py-1.5 px-2 text-xs print:text-[0.92em] text-slate-700 border-r border-slate-300">
+                          {planData.hasAnyNote && (
+                            <td
+                              className="text-left whitespace-nowrap border-r border-slate-200 text-slate-700"
+                              style={{ padding: adaptivePrintSizing.cellPad }}
+                            >
                               {r.note}
                             </td>
                           )}
-                          <td className="py-1.5 px-2 text-right font-bold border-r border-slate-300 whitespace-nowrap">
-                            {formatKgCz(r.rowKg)} kg
+                          <td
+                            className="text-right font-semibold whitespace-nowrap border-r border-slate-200"
+                            style={{ padding: adaptivePrintSizing.cellPad }}
+                          >
+                            {formatNum(r.rowKg, 1)} kg
                           </td>
-                          <td className="py-1.5 px-2 text-center whitespace-nowrap">
+                          <td
+                            className="text-center whitespace-nowrap"
+                            style={{ padding: adaptivePrintSizing.cellPad }}
+                          >
                             <input
                               type="checkbox"
-                              checked={isDone}
+                              checked={isChecked}
                               onChange={() =>
-                                setCheckedCuts((prev) => ({
-                                  ...prev,
-                                  [r.rowKey]: !prev[r.rowKey],
+                                setCheckedRows((prevMap) => ({
+                                  ...prevMap,
+                                  [r.rowKey]: !prevMap[r.rowKey],
                                 }))
                               }
-                              className="w-4 h-4 print:w-3.5 print:h-3.5 cursor-pointer accent-slate-700"
+                              className="w-4 h-4 accent-slate-900 cursor-pointer align-middle"
                             />
                           </td>
                         </tr>
                       );
                     })}
-                  </tbody>
-                  <tfoot>
-                    <tr className="border-t-[1.5px] border-slate-700 bg-white font-extrabold text-xs print:text-[0.95em]">
-                      <td
-                        colSpan={3}
-                        className="py-2 px-2 text-center border-r border-slate-300 whitespace-nowrap"
-                      >
+
+                    {/* Součtový řádek přímo na konci těla tabulky */}
+                    <tr className="border-t-[1.5px] border-slate-900 bg-slate-50 font-extrabold text-slate-900">
+                      <td colSpan={3} className="py-1.5 px-2 text-center whitespace-nowrap">
                         CELKEM
                       </td>
-                      <td className="py-2 px-2 text-center border-r border-slate-300 whitespace-nowrap">
-                        {workshopRows.totalQty}
+                      <td className="py-1.5 px-1.5 text-center whitespace-nowrap">
+                        {planData.totalPieces}
                       </td>
                       <td
-                        colSpan={footerMiddleColSpan}
-                        className="py-2 px-2 font-semibold text-slate-600 border-r border-slate-300 whitespace-nowrap"
+                        colSpan={
+                          2 + (planData.hasAnyAngle ? 1 : 0) + (planData.hasAnyNote ? 1 : 0)
+                        }
+                        className="py-1.5 px-2 text-left font-semibold text-slate-600 whitespace-nowrap"
                       >
                         Délky = vnější rozměr L max
                       </td>
-                      <td className="py-2 px-2 text-right border-r border-slate-300 whitespace-nowrap">
-                        {formatKgCz(workshopRows.totalKg)} kg
+                      <td className="py-1.5 px-1.5 text-right whitespace-nowrap">
+                        {formatNum(planData.totalNetKg, 1)} kg
                       </td>
                       <td />
                     </tr>
-                  </tfoot>
-                </table>
-              </div>
-            </section>
-          )}
-
-          {/* 3. EKONOMICKÁ REKAPITULACE */}
-          {showEconomy && (
-            <section
-              className={`bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 print:border-0 print:rounded-none print:shadow-none print:p-0 ${
-                showPurchase || showWorkshop ? 'print-sheet-break' : ''
-              }`}
-            >
-              <div className="pb-3 border-b-2 border-slate-700">
-                <h2 className="text-base sm:text-lg font-extrabold text-slate-900">
-                  EKONOMICKÁ REKAPITULACE – {orderNumber}
-                </h2>
-                <p className="text-xs text-slate-600">
-                  Ceny: 6 m = {price6m} Kč/kg • 12 m = {price12m} Kč/kg • 15 m = {price15m}{' '}
-                  Kč/kg • 1 řez = {cutPrice} Kč
-                </p>
-              </div>
-
-              <div className="overflow-x-auto print:overflow-visible mt-3">
-                <table className="w-full text-left text-xs sm:text-sm border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-700 text-[11px] uppercase text-slate-600">
-                      <th className="py-2 pr-2">Profil &amp; Jakost</th>
-                      <th className="py-2 pr-2 text-right">Nákup kg</th>
-                      <th className="py-2 pr-2 text-right">Kč/kg</th>
-                      <th className="py-2 text-right">Cena materiálu</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {plan.groups.map((g) => {
-                      const mat = MATERIAL_MAP[g.material] || MATERIALS[0];
-                      return (
-                        <tr key={g.key}>
-                          <td className="py-2 pr-2 whitespace-nowrap">
-                            <span className="font-bold text-slate-900">{g.profile}</span>
-                            <span
-                              className="ml-2 inline-block px-1 font-extrabold text-[11px] text-slate-900"
-                              style={{ borderBottom: `2.5px solid ${mat.printUnderline}` }}
-                            >
-                              {mat.shortLabel}
-                            </span>
-                          </td>
-                          <td className="py-2 pr-2 text-right font-semibold whitespace-nowrap">
-                            {formatKgCz(g.buyKg)} kg
-                          </td>
-                          <td className="py-2 pr-2 text-right text-slate-600 whitespace-nowrap">
-                            {g.pricePerKg} Kč
-                          </td>
-                          <td className="py-2 text-right font-bold text-slate-900 whitespace-nowrap">
-                            {Math.round(g.materialCost).toLocaleString('cs-CZ')} Kč
-                          </td>
-                        </tr>
-                      );
-                    })}
                   </tbody>
                 </table>
               </div>
+            </div>
+          )}
 
-              <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 print:bg-white print:rounded-none">
-                  <div className="text-[11px] font-bold uppercase text-slate-500">Materiál</div>
-                  <div className="text-base font-extrabold text-slate-900">
-                    {Math.round(plan.totalMaterialCost).toLocaleString('cs-CZ')} Kč
+          {/* SEKCE: EKONOMIKA */}
+          {(reportTab === 'all' || reportTab === 'economy') && (
+            <div
+              className={`bg-white rounded-2xl print:rounded-none border border-slate-200 print:border-0 p-4 sm:p-6 print:p-0 shadow-xs print:shadow-none ${
+                reportTab === 'all' ? 'print-break-before' : ''
+              }`}
+            >
+              <div className="flex items-baseline justify-between border-b-2 border-slate-900 pb-2 mb-4">
+                <div className="flex items-baseline gap-3">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                    Ekonomika zakázky
+                  </span>
+                  <span className="text-lg font-black text-slate-900">{orderNumber}</span>
+                </div>
+                <span className="text-xs font-semibold text-slate-500">{todayStr}</span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Materiál</div>
+                  <div className="text-base font-black text-slate-900 mt-0.5">
+                    {formatMoney(planData.totalMaterialCost)}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {formatNum(planData.totalBuyKg, 1)} kg
                   </div>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 print:bg-white print:rounded-none">
-                  <div className="text-[11px] font-bold uppercase text-slate-500">
-                    Řezání ({plan.totalCutsCount}×)
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Řezání</div>
+                  <div className="text-base font-black text-slate-900 mt-0.5">
+                    {formatMoney(planData.totalCutCost)}
                   </div>
-                  <div className="text-base font-extrabold text-slate-900">
-                    {Math.round(plan.totalCutCost).toLocaleString('cs-CZ')} Kč
+                  <div className="text-[11px] text-slate-500">{planData.totalCuts}× řez</div>
+                </div>
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">
+                    Využití materiálu
+                  </div>
+                  <div className="text-base font-black text-emerald-700 mt-0.5">
+                    {planData.totalBuyKg > 0
+                      ? `${formatNum((planData.totalNetKg / planData.totalBuyKg) * 100, 1)} %`
+                      : '0 %'}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Šrot: {formatNum(planData.totalScrapKg, 1)} kg
                   </div>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-100 border-2 border-slate-400 text-slate-900 print:bg-white print:border-2 print:border-slate-700 print:rounded-none">
-                  <div className="text-[11px] font-bold uppercase text-slate-600">
-                    Celkem zakázka
+                <div className="rounded-xl bg-amber-50 border border-amber-200 p-3">
+                  <div className="text-[10px] font-bold uppercase text-amber-800">Celkem odhad</div>
+                  <div className="text-base font-black text-amber-950 mt-0.5">
+                    {formatMoney(planData.grandTotalCost)}
                   </div>
-                  <div className="text-lg font-extrabold text-slate-900">
-                    {Math.round(plan.grandTotalCost).toLocaleString('cs-CZ')} Kč
-                  </div>
+                  <div className="text-[11px] text-amber-800">bez DPH</div>
                 </div>
               </div>
-            </section>
+            </div>
           )}
         </div>
+
+        {/* CNC EXPORT MODAL */}
+        {isCncModalOpen && (
+          <div className="no-print fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Calculator className="w-5 h-5 text-amber-500" />
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    Export řezného plánu pro CNC
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsCncModalOpen(false)}
+                  className="text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-600">
+                Vyberte formát souboru pro přenos na automatickou pilu nebo do dílenského PC:
+              </p>
+              <div className="grid grid-cols-1 gap-2">
+                <button
+                  type="button"
+                  onClick={() => exportCncFile('csv')}
+                  className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center justify-center gap-2"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  Stáhnout CSV (Excel / pily Bomar, Pilous)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportCncFile('txt')}
+                  className="h-10 px-4 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs inline-flex items-center justify-center gap-2"
+                >
+                  <FileText className="w-4 h-4" />
+                  Stáhnout TXT (přehledový seznam řezů)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportCncFile('json')}
+                  className="h-10 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold text-xs inline-flex items-center justify-center gap-2"
+                >
+                  <Cpu className="w-4 h-4" />
+                  Stáhnout JSON (datová integrace)
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
-  // ============================================================================
-  // 7. HLAVNÍ EDITOR APLIKACE
-  // ============================================================================
+  // ==========================================================================
+  // RENDER: HLAVNÍ EDITOR A ŘEZNÝ PLÁN
+  // ==========================================================================
+
+  const hasStockRemnants = planData.totalRemnantPieces > 0;
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 pb-14">
+    <div className="min-h-screen bg-slate-100 text-slate-900 pb-12">
+      {/* Plovoucí potvrzení dole na obrazovce (vždy viditelné i po odscrollování) */}
+      {toastMsg && (
+        <div className="no-print fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-24px)] max-w-lg">
+          <div className="rounded-xl bg-emerald-700 text-white shadow-lg border border-emerald-500/40 px-4 py-2.5 text-xs font-bold flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2 min-w-0">
+              <Check className="w-4 h-4 shrink-0" />
+              <span className="truncate">{toastMsg}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setToastMsg('')}
+              className="text-emerald-200 hover:text-white shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Skryté inputy pro nahrávání souborů */}
       <input
         ref={photoInputRef}
         type="file"
         accept="image/*"
         multiple
-        className="hidden"
         onChange={handlePhotoUpload}
+        className="hidden"
       />
       <input
         ref={pdfInputRef}
         type="file"
         accept=".pdf,application/pdf"
         multiple
-        className="hidden"
         onChange={handlePdfUpload}
+        className="hidden"
       />
       <input
         ref={excelInputRef}
         type="file"
-        accept=".xlsx,.xls,.csv,.tsv,.txt,.ods,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/plain"
+        accept=".xlsx,.xls,.ods,.csv"
+        onChange={handleExcelUpload}
         className="hidden"
-        onChange={handleExcelCsvUpload}
       />
       <input
         ref={dxfInputRef}
         type="file"
-        accept=".dxf,.DXF,application/dxf,application/octet-stream,text/plain"
-        className="hidden"
+        accept=".dxf"
         onChange={handleDxfUpload}
+        className="hidden"
       />
 
-      {toastMsg && (
-        <div className="fixed bottom-4 right-4 z-50 bg-slate-700 text-white px-4 py-2.5 rounded-xl shadow-lg text-xs font-bold flex items-center gap-2">
-          <Check className="w-4 h-4 text-emerald-400" />
-          {toastMsg}
-        </div>
-      )}
+      {/* Datalist profilů pro rychlé našeptávání */}
+      <datalist id="rikvan-profiles-list">
+        {Object.keys(STEEL_PROFILES).map((p) => (
+          <option key={p} value={p} />
+        ))}
+      </datalist>
 
       <div className="max-w-5xl mx-auto px-3 sm:px-5 pt-4 space-y-4">
-        {/* HLAVIČKA A IMPORTY */}
-        <header className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 space-y-3">
+        {/* 1. HORNÍ KARTA – HLAVIČKA & IMPORTY */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3.5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-slate-800 flex items-center justify-center shrink-0 shadow-sm">
+              <div className="w-11 h-11 rounded-xl bg-slate-900 flex items-center justify-center shrink-0 shadow-xs">
                 <svg viewBox="0 0 36 36" className="w-7 h-7">
                   <path
                     d="M9 8h18M9 28h18M18 8v20"
-                    stroke="#f8fafc"
-                    strokeWidth="3.2"
+                    stroke="#ffffff"
+                    strokeWidth="2.8"
                     strokeLinecap="round"
                   />
                   <line
-                    x1="8"
-                    y1="24"
-                    x2="28"
-                    y2="12"
+                    x1="10"
+                    y1="22"
+                    x2="26"
+                    y2="14"
                     stroke="#f97316"
-                    strokeWidth="2.6"
+                    strokeWidth="2.4"
                     strokeLinecap="round"
                   />
                 </svg>
               </div>
               <div className="min-w-0">
-                <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 truncate">
+                <h1 className="text-lg sm:text-xl font-black text-slate-950 truncate">
                   RIKVAN Řezný Plán
                 </h1>
                 <p className="text-xs text-slate-500 truncate">
-                  Import PDF / Excel / AutoCAD (DXF), sumárum nákupu &amp; CNC export
+                  Import PDF / Excel / AutoCAD (DXF), sumárum a úsporný tisk A4
                 </p>
               </div>
             </div>
 
             <button
-              disabled={isGeneratingPdf}
-              onClick={() => handleExportPdf({ mode: 'share', tab: 'workshop' })}
-              className="h-8 px-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-60 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+              type="button"
+              disabled={isPdfGenerating}
+              onClick={() => handleDownloadOrSharePdf('share')}
+              className="h-9 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition"
             >
-              <Share2 className="w-3.5 h-3.5" />
-              {isGeneratingPdf ? 'PDF…' : 'Sdílet PDF'}
+              {isPdfGenerating ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Share2 className="w-3.5 h-3.5" />
+              )}
+              Sdílet
             </button>
           </div>
 
+          {/* 4 tlačítka importu */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <button
-              disabled={isImporting}
+              type="button"
+              disabled={isLoadingAi}
               onClick={() => photoInputRef.current?.click()}
-              className="h-9 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-sm transition"
+              className="h-11 px-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
             >
               <Camera className="w-4 h-4 shrink-0" />
-              Z fotek (i více)
+              <span>Z fotek (i více)</span>
             </button>
             <button
-              disabled={isImporting}
+              type="button"
+              disabled={isLoadingAi}
               onClick={() => pdfInputRef.current?.click()}
-              className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-sm transition"
+              className="h-11 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
             >
               <FileText className="w-4 h-4 shrink-0" />
-              Z PDF
+              <span>Z PDF</span>
             </button>
             <button
-              disabled={isImporting}
+              type="button"
+              disabled={isLoadingAi}
               onClick={() => excelInputRef.current?.click()}
-              className="h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-sm transition"
+              className="h-11 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
             >
               <FileSpreadsheet className="w-4 h-4 shrink-0" />
-              Z Excelu
+              <span>Z Excelu</span>
             </button>
             <button
-              disabled={isImporting}
+              type="button"
+              disabled={isLoadingAi}
               onClick={() => dxfInputRef.current?.click()}
-              className="h-9 px-3 rounded-xl bg-slate-700 hover:bg-slate-800 disabled:opacity-60 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-sm transition"
+              className="h-11 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
             >
-              <Compass className="w-4 h-4 text-amber-300 shrink-0" />
-              AutoCAD (DXF)
+              <Compass className="w-4 h-4 shrink-0 text-amber-400" />
+              <span>AutoCAD (DXF)</span>
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs text-slate-600">
             <label className="inline-flex items-center gap-2 cursor-pointer select-none">
               <input
                 type="checkbox"
-                checked={appendImports}
-                onChange={(e) => setAppendImports(e.target.checked)}
+                checked={appendImport}
+                onChange={(e) => setAppendImport(e.target.checked)}
                 className="w-4 h-4 rounded accent-indigo-600"
               />
               <span>Připojovat další fotky / listy k seznamu (nemazat stávající)</span>
@@ -3028,99 +2773,81 @@ export default function App() {
             </span>
           </div>
 
-          {isImporting && (
-            <div className="px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-bold flex items-center gap-2">
-              <span className="w-3.5 h-3.5 rounded-full border-2 border-indigo-600 border-t-transparent animate-spin" />
-              {importProgress || 'Zpracovávám soubor…'}
+          {isLoadingAi && (
+            <div className="rounded-xl bg-indigo-50 border border-indigo-200 px-3.5 py-2.5 text-xs font-bold text-indigo-800 flex items-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              <span>{loadingMsg || 'Analyzuji dokument...'}</span>
             </div>
           )}
 
           {errorMsg && (
-            <div className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-start justify-between gap-2">
+            <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-semibold text-rose-800 flex items-start justify-between gap-2">
               <div className="flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{errorMsg}</span>
               </div>
               <button
+                type="button"
                 onClick={() => setErrorMsg('')}
-                className="text-rose-500 hover:text-rose-700"
+                className="text-rose-500 hover:text-rose-800"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
           )}
-        </header>
+        </div>
 
-        {/* KARTA: NASTAVENÍ ZAKÁZKY, PILY A CEN */}
-        <section className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-indigo-600" />
-              <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
-                Nastavení zakázky, pily a cen
-              </h2>
-            </div>
-
-            <div className="flex items-center gap-2 w-full sm:w-auto">
-              <label
-                htmlFor="order-number-input"
-                className="text-[10px] font-bold uppercase tracking-wide text-slate-500 whitespace-nowrap"
-              >
-                Číslo zakázky
-              </label>
-              <input
-                id="order-number-input"
-                type="text"
-                value={orderNumber}
-                onChange={(e) => setOrderNumber(e.target.value)}
-                placeholder="ZAK-2026"
-                className="flex-1 sm:w-44 h-8 px-3 rounded-lg border border-slate-200 bg-slate-50 font-extrabold text-xs sm:text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
+        {/* 2. NASTAVENÍ ZAKÁZKY, PILY A CEN */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-4">
+          <div className="flex items-center gap-2 text-slate-900">
+            <Sliders className="w-4 h-4 text-indigo-600" />
+            <h2 className="text-sm font-extrabold">Nastavení zakázky, pily a cen</h2>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
-            <div className="lg:col-span-6 rounded-xl bg-slate-50 border border-slate-200 p-3 flex flex-col justify-between gap-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <label className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 sm:w-36 shrink-0">
+              Číslo zakázky
+            </label>
+            <input
+              type="text"
+              value={orderNumber}
+              onChange={(e) => setOrderNumber(e.target.value)}
+              placeholder="ZAK-2026"
+              className="flex-1 h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200 font-extrabold text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            {/* Parametry pily a skladu */}
+            <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-700 inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-slate-600">
                   <Scissors className="w-3.5 h-3.5 text-slate-500" />
                   Parametry pily a skladu
                 </span>
-                <span className="text-[10px] font-semibold text-slate-400">v mm</span>
+                <span className="text-[11px] text-slate-400 font-semibold">v mm</span>
               </div>
 
-              <div className="flex flex-wrap gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {[
-                  { label: 'Prořez', value: kerfInput, setter: setKerfInput, width: 'w-[74px]' },
-                  { label: 'Ořez čela', value: trimInput, setter: setTrimInput, width: 'w-[78px]' },
-                  {
-                    label: 'Přídavek',
-                    value: allowanceInput,
-                    setter: setAllowanceInput,
-                    width: 'w-[78px]',
-                  },
-                  { label: 'Svěrák', value: clampInput, setter: setClampInput, width: 'w-[74px]' },
-                  {
-                    label: 'Sklad od',
-                    value: stockMinInput,
-                    setter: setStockMinInput,
-                    width: 'w-[86px]',
-                  },
-                ].map((field) => (
-                  <div key={field.label} className={field.width}>
-                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5 truncate">
-                      {field.label}
+                  { label: 'PROŘEZ', val: kerf, set: setKerf },
+                  { label: 'OŘEZ ČELA', val: trim, set: setTrim },
+                  { label: 'PŘÍDAVEK', val: extra, set: setExtra },
+                  { label: 'SVĚRÁK', val: clamp, set: setClamp },
+                  { label: 'SKLAD OD', val: stockMin, set: setStockMin },
+                ].map((f) => (
+                  <div key={f.label}>
+                    <label className="block text-[10px] font-extrabold uppercase text-slate-500 mb-1">
+                      {f.label}
                     </label>
                     <div className="relative">
                       <input
-                        type="text"
-                        inputMode="decimal"
-                        value={field.value}
-                        onChange={(e) => field.setter(sanitizeNumericInput(e.target.value, true))}
-                        placeholder="0"
-                        className="w-full h-8 pl-2 pr-6 rounded-lg border border-slate-200 bg-white text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        type="number"
+                        value={f.val}
+                        onChange={(e) => f.set(e.target.value)}
+                        className="w-full h-9 pl-2.5 pr-8 rounded-xl bg-white border border-slate-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       />
-                      <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[9px] font-bold text-slate-400 pointer-events-none">
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-semibold">
                         mm
                       </span>
                     </div>
@@ -3128,110 +2855,102 @@ export default function App() {
                 ))}
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 border-t border-slate-200/70 text-xs text-slate-700">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-medium">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-xs text-slate-700">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={guardClamp}
-                    onChange={(e) => setGuardClamp(e.target.checked)}
-                    className="w-3.5 h-3.5 rounded accent-indigo-600"
+                    checked={enforceClamp}
+                    onChange={(e) => setEnforceClamp(e.target.checked)}
+                    className="w-4 h-4 rounded accent-indigo-600"
                   />
-                  Hlídat svěrák v plánu
+                  <span>Hlídat svěrák v plánu</span>
                 </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-medium">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={addReserve}
                     onChange={(e) => setAddReserve(e.target.checked)}
-                    className="w-3.5 h-3.5 rounded accent-indigo-600"
+                    className="w-4 h-4 rounded accent-indigo-600"
                   />
-                  Přidat rezervu (+1 nejdelší kus)
+                  <span>Přidat rezervu (+1 nejdelší kus)</span>
                 </label>
               </div>
             </div>
 
-            <div className="lg:col-span-6 rounded-xl bg-amber-50/90 border-2 border-amber-300 p-3 flex flex-col justify-between gap-2.5 shadow-sm">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-extrabold uppercase tracking-wide text-amber-950 inline-flex items-center gap-1.5">
-                  <Coins className="w-4 h-4 text-amber-600" />
-                  Ceník materiálu a řezání
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-950 text-[10px] font-extrabold">
-                  Kč / kg • Kč / řez
-                </span>
-              </div>
+            {/* Ceník materiálu a řezání */}
+            <div className="rounded-2xl bg-amber-50/70 border border-amber-300/80 p-3.5 space-y-3 flex flex-col justify-between">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-amber-900">
+                    <Coins className="w-3.5 h-3.5 text-amber-600" />
+                    Ceník materiálu a řezání
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-amber-200/70 text-[10px] font-bold text-amber-900">
+                    Kč / kg • Kč / řez
+                  </span>
+                </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {[
-                  { label: 'Tyč 6 m', unit: 'Kč/kg', value: price6mInput, setter: setPrice6mInput },
-                  {
-                    label: 'Tyč 12 m',
-                    unit: 'Kč/kg',
-                    value: price12mInput,
-                    setter: setPrice12mInput,
-                  },
-                  {
-                    label: 'Tyč 15 m',
-                    unit: 'Kč/kg',
-                    value: price15mInput,
-                    setter: setPrice15mInput,
-                  },
-                  { label: '1 řez', unit: 'Kč', value: cutPriceInput, setter: setCutPriceInput },
-                ].map((priceField) => (
-                  <div key={priceField.label}>
-                    <label className="block text-[10px] font-extrabold uppercase text-amber-900 mb-0.5">
-                      {priceField.label}
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={priceField.value}
-                        onChange={(e) =>
-                          priceField.setter(sanitizeNumericInput(e.target.value, true))
-                        }
-                        placeholder="0"
-                        className="w-full h-8 pl-2 pr-10 rounded-lg border border-amber-300 bg-white text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
-                      />
-                      <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[9px] font-bold text-amber-700 pointer-events-none">
-                        {priceField.unit}
-                      </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { label: 'TYČ 6 M', val: price6m, set: setPrice6m, unit: 'Kč/kg' },
+                    { label: 'TYČ 12 M', val: price12m, set: setPrice12m, unit: 'Kč/kg' },
+                    { label: 'TYČ 15 M', val: price15m, set: setPrice15m, unit: 'Kč/kg' },
+                    { label: '1 ŘEZ', val: priceCut, set: setPriceCut, unit: 'Kč' },
+                  ].map((f) => (
+                    <div key={f.label}>
+                      <label className="block text-[10px] font-extrabold uppercase text-amber-900/80 mb-1">
+                        {f.label}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          value={f.val}
+                          onChange={(e) => f.set(e.target.value)}
+                          className="w-full h-9 pl-2.5 pr-12 rounded-xl bg-white border border-amber-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                        />
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-amber-700 font-bold">
+                          {f.unit}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
 
-              <div className="flex items-center justify-between pt-1 border-t border-amber-200/80 text-[11px] font-bold text-amber-950">
-                <span>Odhad celkové ceny zakázky:</span>
-                <span className="text-sm font-extrabold text-slate-900">
-                  {Math.round(plan.grandTotalCost).toLocaleString('cs-CZ')} Kč
+              <div className="flex items-baseline justify-between pt-2 border-t border-amber-200/90">
+                <span className="text-xs font-bold text-amber-950">
+                  Odhad celkové ceny zakázky:
+                </span>
+                <span className="text-base font-black text-slate-950">
+                  {formatMoney(planData.grandTotalCost)}
                 </span>
               </div>
             </div>
           </div>
-        </section>
+        </div>
 
-        {/* KARTA: POŽADOVANÉ KUSY */}
-        <section className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 space-y-3">
+        {/* 3. EDITOR POŽADOVANÝCH KUSŮ */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Package className="w-4 h-4 text-indigo-600" />
-              <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
+              <h2 className="text-sm font-extrabold text-slate-900">
                 Požadované kusy ({items.length})
               </h2>
             </div>
-
             <div className="flex items-center gap-2">
               <button
+                type="button"
                 onClick={addItem}
-                className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-sm"
+                className="h-9 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-4 h-4" />
                 Přidat kus
               </button>
               <button
+                type="button"
                 onClick={clearItems}
-                className="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1"
+                className="h-9 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 transition"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 Vymazat
@@ -3240,71 +2959,72 @@ export default function App() {
           </div>
 
           {items.length === 0 ? (
-            <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl">
-              Zatím tu nejsou žádné kusy. Přidejte položku ručně nebo nahrajte fotku / PDF / Excel.
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
+              Seznam je prázdný. Nahrajte výkres/Excel nahoře nebo klikněte na{' '}
+              <strong>+ Přidat kus</strong>.
             </div>
           ) : (
             <div className="space-y-2.5">
               {items.map((item, idx) => {
-                const getsExtra = profileGetsAllowance(item.profile, item.material);
-                const itemIsL = isLProfile(item.profile);
+                const matInfo = MATERIAL_MAP[item.material] || MATERIAL_MAP.S235JR;
+                const orientOptions = getProfileOrientations(item.profile);
+                const activeOrient = resolveProfileOrient(item.profile, item.profileOrient);
+
                 return (
                   <div
                     key={item.id}
-                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5"
+                    className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3 space-y-2.5"
                   >
-                    <div className="grid grid-cols-12 gap-2 items-end">
-                      <div className="col-span-4 sm:col-span-2">
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                    {/* Řádek 1: Délka, Počet, Profil */}
+                    <div className="grid grid-cols-12 gap-2">
+                      <div className="col-span-4 sm:col-span-3">
+                        <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">
                           #{idx + 1} Délka
                         </label>
                         <input
-                          type="text"
-                          inputMode="numeric"
+                          type="number"
                           value={item.length}
-                          onChange={(e) =>
-                            updateItem(item.id, 'length', sanitizeNumericInput(e.target.value))
-                          }
-                          className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-extrabold text-xs sm:text-sm text-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          onChange={(e) => updateItem(item.id, 'length', e.target.value)}
+                          className="w-full h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-sm font-black text-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                         />
                       </div>
-
                       <div className="col-span-3 sm:col-span-2">
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                        <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">
                           Počet
                         </label>
                         <input
-                          type="text"
-                          inputMode="numeric"
+                          type="number"
+                          min="1"
                           value={item.qty}
-                          onChange={(e) =>
-                            updateItem(item.id, 'qty', sanitizeNumericInput(e.target.value))
-                          }
-                          className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-extrabold text-xs sm:text-sm text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          onChange={(e) => updateItem(item.id, 'qty', e.target.value)}
+                          className="w-full h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-sm font-extrabold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                         />
                       </div>
-
-                      <div className="col-span-5 sm:col-span-3">
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                      <div className="col-span-5 sm:col-span-7">
+                        <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">
                           Profil
                         </label>
                         <input
                           type="text"
-                          list="steel-profiles-list"
+                          list="rikvan-profiles-list"
                           value={item.profile}
                           onChange={(e) => updateItem(item.id, 'profile', e.target.value)}
-                          className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-bold text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          placeholder="např. IPE 140, Tr. Ø 60,3 x 4"
+                          className="w-full h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                         />
                       </div>
+                    </div>
 
-                      <div className="col-span-10 sm:col-span-4">
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+                    {/* Řádek 2: Materiál + smazání */}
+                    <div className="flex items-end gap-2">
+                      <div className="flex-1">
+                        <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">
                           Druh materiálu
                         </label>
                         <select
                           value={item.material}
                           onChange={(e) => updateItem(item.id, 'material', e.target.value)}
-                          className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-bold text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          className="w-full h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                         >
                           {MATERIALS.map((m) => (
                             <option key={m.id} value={m.id}>
@@ -3313,84 +3033,80 @@ export default function App() {
                           ))}
                         </select>
                       </div>
-
-                      <div className="col-span-2 sm:col-span-1 flex justify-end">
-                        <button
-                          onClick={() => removeItem(item.id)}
-                          title="Odstranit kus"
-                          className="h-8 w-8 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 text-slate-400 inline-flex items-center justify-center"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeItem(item.id)}
+                        title="Odebrat položku"
+                        className="h-9 w-9 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-400 hover:text-rose-600 flex items-center justify-center shrink-0 transition"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
 
+                    {/* Řádek 3: Výkres, Pozice, Štítek jakosti */}
                     <div className="grid grid-cols-12 gap-2 items-center">
-                      <div className="col-span-4 sm:col-span-4">
-                        <input
-                          type="text"
-                          value={item.drawing}
-                          onChange={(e) => updateItem(item.id, 'drawing', e.target.value)}
-                          placeholder="Výkres (např. V-01)"
-                          className="w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800"
-                        />
-                      </div>
-                      <div className="col-span-3 sm:col-span-3">
-                        <input
-                          type="text"
-                          value={item.position}
-                          onChange={(e) => updateItem(item.id, 'position', e.target.value)}
-                          placeholder="Pol."
-                          className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white text-xs font-bold text-center text-slate-800"
-                        />
-                      </div>
-                      <div className="col-span-5 sm:col-span-5 flex items-center justify-end gap-2 min-w-0 overflow-hidden">
-                        <MaterialBadge materialId={item.material} />
-                        <span className="hidden sm:inline text-[11px] text-slate-500 truncate">
-                          {getsExtra ? `+${allowanceMm} mm tyč` : 'přesná tyč'}
+                      <input
+                        type="text"
+                        value={item.drawing}
+                        onChange={(e) => updateItem(item.id, 'drawing', e.target.value)}
+                        placeholder="Výkres"
+                        className="col-span-4 h-8 px-2.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-800"
+                      />
+                      <input
+                        type="text"
+                        value={item.position}
+                        onChange={(e) => updateItem(item.id, 'position', e.target.value)}
+                        placeholder="Poz."
+                        className="col-span-4 h-8 px-2.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-center text-slate-800"
+                      />
+                      <div className="col-span-4">
+                        <span
+                          className={`w-full h-8 px-2 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center truncate ${matInfo.badgeClass}`}
+                        >
+                          {matInfo.shortLabel}
                         </span>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                      <div className="sm:col-span-5 flex flex-wrap items-center gap-1">
-                        {['°', '/', '\\', '//', '\\\\', '/\\', '\\/', 'Ø '].map((tok) => (
+                    {/* Řádek 4: Rychlé znaky úhlů + pole úhlu a poznámky */}
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {['°', '/', '\\', '//', '\\\\', '/\\', '\\/', 'Ø Díra'].map((tok) => (
                           <button
                             key={tok}
                             type="button"
                             onClick={() => appendAngleToken(item.id, tok)}
-                            className={`h-7 px-2 rounded-md border text-[11px] font-bold transition ${
-                              tok === 'Ø '
-                                ? 'border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100'
-                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                            className={`h-7 px-2 rounded-lg text-[11px] font-bold border transition ${
+                              tok === 'Ø Díra'
+                                ? 'bg-sky-50 border-sky-200 text-sky-700 hover:bg-sky-100'
+                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
                             }`}
                           >
-                            {tok === 'Ø ' ? 'Ø Díra' : tok}
+                            {tok}
                           </button>
                         ))}
                       </div>
-                      <div className="sm:col-span-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                         <input
                           type="text"
                           value={item.angleNote}
                           onChange={(e) => updateItem(item.id, 'angleNote', e.target.value)}
                           placeholder="Úhel (např. 45° // 45°)"
-                          className="w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800"
+                          className="h-8 px-2.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-900"
                         />
-                      </div>
-                      <div className="sm:col-span-4">
                         <input
                           type="text"
                           value={item.note}
                           onChange={(e) => updateItem(item.id, 'note', e.target.value)}
-                          placeholder="Poznámka / vrtání"
-                          className="w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+                          placeholder="Poznámka (např. Zabrousit, EN10216-5)"
+                          className="h-8 px-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-800"
                         />
                       </div>
                     </div>
 
+                    {/* Řádek 5: Náhled půdorysu + poloha profilu dle ČSN EN ISO 128 */}
                     {item.angleNote && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
                         <div className="flex items-center gap-2">
                           <span className="text-[10px] font-bold uppercase text-slate-400">
                             Náhled (půdorys):
@@ -3400,21 +3116,21 @@ export default function App() {
                           </span>
                           <AngleSvgPreview
                             angleNote={item.angleNote}
-                            showHiddenEdge={item.showHiddenEdge}
                             profile={item.profile}
-                            lOrient={item.lOrient}
+                            profileOrient={activeOrient}
+                            large
                           />
                         </div>
 
-                        {itemIsL ? (
-                          <div className="flex flex-wrap items-center gap-1 bg-slate-100 border border-slate-200 p-0.5 rounded-lg">
-                            {L_ORIENTATIONS.map((ori) => (
+                        {orientOptions.length > 1 ? (
+                          <div className="flex flex-wrap items-center gap-1 bg-slate-200/70 border border-slate-200 p-0.5 rounded-lg">
+                            {orientOptions.map((ori) => (
                               <button
                                 key={ori.id}
                                 type="button"
-                                onClick={() => updateItem(item.id, 'lOrient', ori.id)}
+                                onClick={() => updateItem(item.id, 'profileOrient', ori.id)}
                                 className={`h-6 px-2 rounded-md text-[11px] font-bold transition ${
-                                  (item.lOrient || 'up-back') === ori.id
+                                  activeOrient === ori.id
                                     ? 'bg-white text-slate-900 shadow-xs'
                                     : 'text-slate-600 hover:text-slate-900'
                                 }`}
@@ -3424,25 +3140,9 @@ export default function App() {
                             ))}
                           </div>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateItem(item.id, 'showHiddenEdge', !item.showHiddenEdge)
-                            }
-                            className="h-7 px-2.5 rounded-lg bg-slate-700 hover:bg-slate-800 text-white text-[11px] font-bold inline-flex items-center gap-1.5"
-                          >
-                            {item.showHiddenEdge ? (
-                              <>
-                                <EyeOff className="w-3.5 h-3.5 text-amber-300" />
-                                Skrytá hrana (přeruš.)
-                              </>
-                            ) : (
-                              <>
-                                <Eye className="w-3.5 h-3.5 text-amber-300" />
-                                Plná čára (hrana nahoru)
-                              </>
-                            )}
-                          </button>
+                          <span className="px-2 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-600">
+                            {orientOptions[0]?.label}
+                          </span>
                         )}
                       </div>
                     )}
@@ -3451,338 +3151,349 @@ export default function App() {
               })}
             </div>
           )}
+        </div>
 
-          <datalist id="steel-profiles-list">
-            {STEEL_PROFILES.map((p) => (
-              <option key={p.name} value={p.name} />
-            ))}
-          </datalist>
-        </section>
-
-        {/* SOUHRNNÉ KPI KARTY V JEMNÝCH ODSTÍNECH ŠEDÉ */}
-        {plan.groups.length > 0 && (
-          <>
-            <section className="rounded-2xl bg-slate-200/70 border border-slate-300/80 p-3.5 shadow-xs">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="rounded-xl bg-white border border-slate-200/90 p-3 shadow-2xs">
-                  <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                    K nákupu
-                  </div>
-                  <div className="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5">
-                    {plan.totalBars} tyčí • {formatKgCz(plan.totalBuyKg)} kg
-                  </div>
-                </div>
-                <div className="rounded-xl bg-white border border-slate-200/90 p-3 shadow-2xs">
-                  <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                    Čistá váha
-                  </div>
-                  <div className="text-sm sm:text-base font-extrabold text-emerald-700 mt-0.5">
-                    {formatKgCz(plan.totalPureKg)} kg
-                  </div>
-                </div>
-                <div className="rounded-xl bg-white border border-slate-200/90 p-3 shadow-2xs">
-                  <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                    Sklad / Šrot
-                  </div>
-                  <div className="text-sm sm:text-base font-extrabold text-slate-400 mt-0.5">
-                    <span className="text-teal-700">{formatKgCz(plan.totalStockKg)}</span>
-                    {' / '}
-                    <span className="text-rose-600">{formatKgCz(plan.totalScrapKg)} kg</span>
-                  </div>
-                </div>
-                <div className="rounded-xl bg-white border border-slate-200/90 p-3 shadow-2xs">
-                  <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                    Počet řezů
-                  </div>
-                  <div className="text-sm sm:text-base font-extrabold text-amber-700 mt-0.5">
-                    {plan.totalCutsCount}× ({Math.round(plan.totalCutCost)} Kč)
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            <section className="bg-white rounded-2xl border border-emerald-200 shadow-sm overflow-hidden">
-              <div className="p-4 bg-emerald-50/70 border-b border-emerald-100 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                    <ShoppingCart className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
-                      Sumárum pro nákup (Objednávka tyčí)
-                    </h2>
-                    <p className="text-[11px] text-slate-600">
-                      Změna délky 6 / 12 / 15 m níže se ihned promítne sem
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    onClick={copyPurchaseSummary}
-                    className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    Kopírovat
-                  </button>
-                  <button
-                    onClick={exportPurchaseCsv}
-                    className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold inline-flex items-center gap-1"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Excel CSV
-                  </button>
-                  <button
-                    onClick={() => {
-                      setPreviewTab('purchase');
-                      setView('print');
-                    }}
-                    className="h-8 px-2.5 rounded-lg bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    PDF list
-                  </button>
-                </div>
-              </div>
-
-              <div className="overflow-x-auto px-4 py-2">
-                <table className="w-full text-left text-xs sm:text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-100 text-[10px] uppercase text-slate-400">
-                      <th className="py-2 pr-2">Profil &amp; Jakost</th>
-                      <th className="py-2 pr-2">Objednat tyčí</th>
-                      <th className="py-2 pr-2 text-right">Celkem m</th>
-                      <th className="py-2 text-right">Hmotnost</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {plan.groups.map((g) => (
-                      <tr key={g.key}>
-                        <td className="py-2.5 pr-2">
-                          <div className="font-extrabold text-slate-900">{g.profile}</div>
-                          <div className="mt-1">
-                            <MaterialBadge materialId={g.material} />
-                          </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">
-                            Tyč {g.nominalMeters} m{' '}
-                            {g.getsExtra
-                              ? `+ ${g.effectiveAllowance} mm přídavek (${g.actualBarMm} mm)`
-                              : `přesná délka (${g.actualBarMm} mm)`}
-                          </div>
-                        </td>
-                        <td className="py-2.5 pr-2 whitespace-nowrap">
-                          <span className="inline-flex px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-900 font-extrabold text-xs">
-                            {g.barCount} ks × {g.nominalMeters} m
-                          </span>
-                        </td>
-                        <td className="py-2.5 pr-2 text-right font-bold text-slate-700 whitespace-nowrap">
-                          {g.totalMeters.toFixed(1).replace('.', ',')} m
-                        </td>
-                        <td className="py-2.5 text-right font-extrabold text-slate-900 whitespace-nowrap">
-                          {formatKgCz(g.buyKg)} kg
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="px-4 py-2.5 bg-emerald-50/70 border-t border-emerald-100 flex items-center justify-between text-xs sm:text-sm font-extrabold text-slate-900">
-                <span>CELKEM K NÁKUPU</span>
-                <span className="text-emerald-700">
-                  {plan.totalBars} ks tyčí • {formatKgCz(plan.totalBuyKg)} kg
-                </span>
-              </div>
-            </section>
-
-            {/* NÁŘEZOVÉ PLÁNY SKUPIN */}
-            <section className="space-y-3">
-              {plan.groups.map((g) => (
-                <div
-                  key={g.key}
-                  className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 space-y-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      <Layers className="w-4 h-4 text-indigo-600" />
-                      <span className="font-extrabold text-slate-900">{g.profile}</span>
-                      <MaterialBadge materialId={g.material} />
-                      <span className="text-xs text-slate-500">
-                        {g.kgPerM} kg/m • {g.barCount} tyčí ({formatKgCz(g.buyKg)} kg)
-                      </span>
-                    </div>
-
-                    <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
-                      {[6, 12, 15].map((lenM) => (
-                        <button
-                          key={lenM}
-                          onClick={() =>
-                            setGroupBarLengths((prev) => ({ ...prev, [g.key]: lenM }))
-                          }
-                          className={`h-7 px-2.5 rounded-md text-xs font-bold transition ${
-                            g.nominalMeters === lenM
-                              ? 'bg-indigo-600 text-white shadow-sm'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          {lenM} m
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    {g.bars.map((bar) => (
-                      <div
-                        key={bar.index}
-                        className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-1.5"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-                          <span className="font-extrabold text-slate-900">
-                            Tyč #{bar.index} ({bar.barLengthMm} mm)
-                          </span>
-                          <span
-                            className={`font-bold ${
-                              bar.isStockRemnant ? 'text-teal-700' : 'text-rose-600'
-                            }`}
-                          >
-                            {bar.isStockRemnant ? 'Skladový zbytek' : 'Odpad'}: {bar.remnantMm} mm
-                          </span>
-                        </div>
-
-                        <div className="h-7 w-full rounded-lg overflow-hidden bg-slate-200 flex border border-slate-300">
-                          {bar.trimCut > 0 && (
-                            <div
-                              style={{ width: `${(bar.trimCut / bar.barLengthMm) * 100}%` }}
-                              className="bg-amber-300 border-r border-white/60"
-                              title={`Ořez čela ${bar.trimCut} mm`}
-                            />
-                          )}
-                          {bar.cuts.map((c, idx) => (
-                            <div
-                              key={idx}
-                              style={{ width: `${(c.length / bar.barLengthMm) * 100}%` }}
-                              className="bg-indigo-600 text-white text-[10px] font-bold flex items-center justify-center border-r border-white/70 truncate px-1"
-                              title={`${c.length} mm (${c.drawing}/${c.position})`}
-                            >
-                              {c.length}
-                            </div>
-                          ))}
-                          {bar.remnantMm > 0 && (
-                            <div
-                              style={{ width: `${(bar.remnantMm / bar.barLengthMm) * 100}%` }}
-                              className={`text-[10px] font-bold flex items-center justify-center truncate px-1 ${
-                                bar.isStockRemnant
-                                  ? 'bg-teal-100 text-teal-900'
-                                  : 'bg-rose-100 text-rose-800'
-                              }`}
-                            >
-                              {bar.remnantMm}
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                          <span>
-                            Kusy:{' '}
-                            <strong className="text-slate-800">
-                              {bar.groupedCuts
-                                .map((gc) => `${gc.count}× ${gc.length} mm`)
-                                .join(' + ')}
-                            </strong>
-                          </span>
-                          <span>
-                            {bar.trimCut > 0 ? `Ořez čela: ${bar.trimCut} mm • ` : ''}
-                            Prořez: {bar.totalKerfMm} mm ({bar.cutCount} řezů)
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </section>
-
-            <section className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <button
-                onClick={() => {
-                  setPreviewTab('purchase');
-                  setView('print');
-                }}
-                className="h-11 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-sm"
-              >
-                <ShoppingCart className="w-4 h-4 shrink-0" />
-                Objednávka materiálu (PDF)
-              </button>
-              <button
-                onClick={() => {
-                  setPreviewTab('workshop');
-                  setView('print');
-                }}
-                className="h-11 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-sm"
-              >
-                <Printer className="w-4 h-4 shrink-0" />
-                Dílenská rozpiska A4 a kalkulace
-              </button>
-              <button
-                onClick={() => setIsCncModalOpen(true)}
-                className="h-11 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-sm"
-              >
-                <Download className="w-4 h-4 shrink-0" />
-                Export CNC (USB / LAN)
-              </button>
-            </section>
-          </>
-        )}
-      </div>
-
-      {/* CNC EXPORT MODAL */}
-      {isCncModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Calculator className="w-5 h-5 text-amber-500" />
-                <h3 className="text-base font-extrabold text-slate-900">
-                  Export řezného plánu pro CNC
-                </h3>
-              </div>
-              <button
-                onClick={() => setIsCncModalOpen(false)}
-                className="text-slate-400 hover:text-slate-700"
-              >
-                <X className="w-5 h-5" />
-              </button>
+        {/* 4. SOUHRNNÝ PRUH V JEMNÝCH ODSTÍNECH ŠEDÉ */}
+        <div className="rounded-2xl bg-slate-200/70 border border-slate-300/80 p-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5">
+            <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
+              K nákupu
             </div>
-            <p className="text-xs text-slate-600">
-              Vyberte formát souboru pro přenos na automatickou pilu nebo do dílenského PC:
-            </p>
-            <div className="grid grid-cols-1 gap-2">
-              <button
-                onClick={() => exportCncFile('csv')}
-                className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center justify-center gap-2"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                Stáhnout CSV (Excel / pily Bomar, Pilous)
-              </button>
-              <button
-                onClick={() => exportCncFile('txt')}
-                className="h-10 px-4 rounded-xl bg-slate-700 hover:bg-slate-800 text-white font-bold text-xs inline-flex items-center justify-center gap-2"
-              >
-                <FileText className="w-4 h-4" />
-                Stáhnout TXT (přehledový seznam řezů)
-              </button>
-              <button
-                onClick={() => exportCncFile('json')}
-                className="h-10 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold text-xs inline-flex items-center justify-center gap-2"
-              >
-                <Cpu className="w-4 h-4" />
-                Stáhnout JSON (datová integrace)
-              </button>
+            <div className="text-sm sm:text-base font-black text-slate-900 mt-0.5">
+              {planData.totalBars} tyčí • {formatNum(planData.totalBuyKg, 1)} kg
+            </div>
+          </div>
+          <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5">
+            <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
+              Čistá váha
+            </div>
+            <div className="text-sm sm:text-base font-black text-emerald-700 mt-0.5">
+              {formatNum(planData.totalNetKg, 1)} kg
+            </div>
+          </div>
+          <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5">
+            <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
+              Sklad / Šrot
+            </div>
+            <div className="text-sm sm:text-base font-black mt-0.5">
+              <span className="text-emerald-700">{formatNum(planData.totalStockKg, 1)}</span>
+              <span className="text-slate-400 mx-1">/</span>
+              <span className="text-rose-600">{formatNum(planData.totalScrapKg, 1)} kg</span>
+            </div>
+          </div>
+          <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5">
+            <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
+              Počet řezů
+            </div>
+            <div className="text-sm sm:text-base font-black text-amber-700 mt-0.5">
+              {planData.totalCuts}× ({formatMoney(planData.totalCutCost)})
             </div>
           </div>
         </div>
-      )}
+
+        {/* 5. SUMÁRUM PRO NÁKUP (OBJEDNÁVKA TYČÍ) */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <ShoppingCart className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-extrabold text-slate-900">
+                  Sumárum pro nákup (Objednávka tyčí)
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Změna délky 6 / 12 / 15 m níže se ihned promítne sem
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={copyOrderSummary}
+                className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
+              >
+                {copiedOrder ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedOrder ? 'Zkopírováno' : 'Kopírovat'}
+              </button>
+              <button
+                type="button"
+                onClick={exportOrderCsv}
+                className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Excel CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setReportTab('workshop');
+                  setViewMode('report');
+                }}
+                className="h-9 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Dílenská rozpiska A4 / PDF
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs sm:text-sm border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 text-[10px] font-extrabold uppercase text-slate-400">
+                  <th className="py-2 px-2 text-left">Profil & Jakost</th>
+                  <th className="py-2 px-2 text-center">Objednat tyčí</th>
+                  <th className="py-2 px-2 text-right">Celkem m</th>
+                  <th className="py-2 px-2 text-right">Hmotnost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {planData.groups.map((g) => {
+                  const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
+                  return (
+                    <tr key={g.key} className="border-b border-slate-100">
+                      <td className="py-2.5 px-2">
+                        <div className="font-extrabold text-slate-900">{g.profile}</div>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          <span
+                            className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${mInfo.badgeClass}`}
+                          >
+                            {mInfo.shortLabel}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            Tyč {g.selectedBarLen / 1000} m{' '}
+                            {g.getsExtra
+                              ? `(+${extra} mm přídavek)`
+                              : `(přesná délka ${g.selectedBarLen} mm)`}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-2 text-center">
+                        <span className="inline-block px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-extrabold text-xs">
+                          {g.bars.length} ks × {g.selectedBarLen / 1000} m
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-semibold text-slate-700">
+                        {formatNum(g.buyMeters, 1)} m
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-extrabold text-slate-900">
+                        {formatNum(g.buyKg, 1)} kg
+                      </td>
+                    </tr>
+                  );
+                })}
+                {planData.groups.length > 0 && (
+                  <tr className="bg-slate-50 font-extrabold text-slate-900">
+                    <td className="py-2.5 px-2">CELKEM K NÁKUPU</td>
+                    <td colSpan={3} className="py-2.5 px-2 text-right text-emerald-700">
+                      {planData.totalBars} ks tyčí • {formatNum(planData.totalBuyKg, 1)} kg
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* 6. VÝSLEDKY ŘEZNÉHO PLÁNU + EXPORT ZBYTKŮ PRO SKLAD PILA */}
+        <div className="space-y-3">
+          {/* Panel pro export skladových zbytků do JSON (Sklad pila) */}
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3.5 sm:p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    hasStockRemnants
+                      ? 'bg-emerald-50 border border-emerald-200 text-emerald-700'
+                      : 'bg-slate-100 border border-slate-200 text-slate-400'
+                  }`}
+                >
+                  <Package className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-extrabold text-slate-900">
+                    Řezný plán a skladové zbytky
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    {hasStockRemnants ? (
+                      <>
+                        Nalezeno{' '}
+                        <strong className="text-emerald-700">
+                          {planData.stockRemnants.length}{' '}
+                          {planData.stockRemnants.length === 1
+                            ? 'položka'
+                            : planData.stockRemnants.length >= 2 &&
+                              planData.stockRemnants.length <= 4
+                            ? 'položky'
+                            : 'položek'}
+                        </strong>{' '}
+                        ({planData.totalRemnantPieces} ks, min. {stockMin} mm) pro import do{' '}
+                        <strong>Sklad pila</strong>
+                      </>
+                    ) : (
+                      `Žádné skladové zbytky k exportu (limit skladu je ${stockMin} mm)`
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={!hasStockRemnants}
+                onClick={handleExportStockRemnants}
+                title={
+                  hasStockRemnants
+                    ? 'Stáhnout JSON soubor se skladovými zbytky pro aplikaci Sklad pila'
+                    : 'Aktuální řezný plán neobsahuje žádný skladový zbytek'
+                }
+                className={`h-9 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition shrink-0 ${
+                  hasStockRemnants
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer'
+                    : 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed'
+                }`}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Exportovat zbytky pro sklad</span>
+                {hasStockRemnants && (
+                  <span className="ml-0.5 px-1.5 py-0.5 rounded-md bg-emerald-700/80 text-[10px] font-extrabold">
+                    {planData.totalRemnantPieces} ks
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {stockExportNotice && (
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-semibold text-emerald-800 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <Check className="w-4 h-4 shrink-0 text-emerald-600" />
+                  <span className="break-all">{stockExportNotice}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStockExportNotice('')}
+                  className="text-emerald-600 hover:text-emerald-900 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {planData.groups.map((g) => {
+            const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
+            return (
+              <div
+                key={g.key}
+                className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Layers className="w-4 h-4 text-slate-400" />
+                    <span className="font-black text-slate-900 text-sm">{g.profile}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${mInfo.badgeClass}`}
+                    >
+                      {mInfo.shortLabel}
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      {formatNum(g.kgPerM, 2)} kg/m • {g.bars.length} tyčí ({formatNum(g.buyKg, 1)}{' '}
+                      kg)
+                    </span>
+                  </div>
+
+                  {/* Přepínač délky tyče 6 / 12 / 15 m */}
+                  <div className="inline-flex bg-slate-100 border border-slate-200 p-0.5 rounded-xl">
+                    {[6000, 12000, 15000].map((lenOpt) => (
+                      <button
+                        key={lenOpt}
+                        type="button"
+                        onClick={() =>
+                          setGroupBarLengths((prev) => ({ ...prev, [g.key]: lenOpt }))
+                        }
+                        className={`h-7 px-2.5 rounded-lg text-xs font-bold transition ${
+                          g.selectedBarLen === lenOpt
+                            ? 'bg-indigo-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {lenOpt / 1000} m
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  {g.bars.map((bar) => (
+                    <div key={bar.index} className="space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                        <span className="font-extrabold text-slate-800">
+                          Tyč #{bar.index} ({bar.actualLength} mm)
+                        </span>
+                        <span
+                          className={`font-bold ${
+                            bar.isStock ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                        >
+                          {bar.isStock
+                            ? `Sklad: ${bar.leftover} mm`
+                            : `Odpad: ${bar.leftover} mm`}
+                        </span>
+                      </div>
+
+                      {/* Grafická lišta řezů */}
+                      <div className="w-full h-7 rounded-lg bg-slate-200 overflow-hidden flex border border-slate-300">
+                        {toNum(trim, 0) > 0 && (
+                          <div
+                            style={{ width: `${(toNum(trim, 0) / bar.actualLength) * 100}%` }}
+                            className="bg-amber-400 h-full shrink-0"
+                            title={`Ořez čela ${trim} mm`}
+                          />
+                        )}
+                        {bar.cuts.map((c, idx) => {
+                          const pct = Math.min(100, (c.length / bar.actualLength) * 100);
+                          return (
+                            <div
+                              key={idx}
+                              style={{ width: `${pct}%` }}
+                              className="h-full bg-indigo-700 border-r border-white/80 text-white text-[10px] font-extrabold flex items-center justify-center overflow-hidden px-0.5"
+                              title={`Pol. ${c.position || idx + 1}: ${c.length} mm`}
+                            >
+                              {pct > 6 ? c.length : ''}
+                            </div>
+                          );
+                        })}
+                        {bar.leftover > 0 && (
+                          <div
+                            style={{ width: `${(bar.leftover / bar.actualLength) * 100}%` }}
+                            className={`h-full flex items-center justify-center text-[10px] font-bold overflow-hidden ${
+                              bar.isStock
+                                ? 'bg-emerald-200 text-emerald-900'
+                                : 'bg-rose-200 text-rose-800'
+                            }`}
+                          >
+                            {bar.leftover / bar.actualLength > 0.08 ? bar.leftover : ''}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
+                        <span>
+                          Kusy: {bar.cuts.map((c) => `${c.length} mm`).join(' + ')}
+                        </span>
+                        <span>
+                          Ořez čela: {trim} mm • Prořez: {kerf} mm ({bar.cutCount} řezů)
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
