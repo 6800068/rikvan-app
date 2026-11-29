@@ -25,7 +25,16 @@ import {
   Scissors,
   Layers,
   Loader2,
+  CloudUpload,
 } from 'lucide-react';
+
+// ============================================================================
+// 0. NAPOJENÍ NA SPOLEČNÝ SKLAD NA DISKU GOOGLE
+// ============================================================================
+const GOOGLE_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbxmanhh_aNM_JfbD5JCX9kiETUfBydD5KfN3LFPu9MuvDFdkEZ-3g-57qbAqIAcMVrMUA/exec';
+const CLOUD_PIN_KEY = 'rikvan_sklad_cloud_pin_v1';
+const CLOUD_USER_KEY = 'rikvan_sklad_cloud_user_v1';
 
 // ============================================================================
 // 1. KATALOG MATERIÁLŮ, PROFILŮ A POLOH DLE ČSN EN ISO 128
@@ -81,7 +90,6 @@ const MATERIALS = [
 
 const MATERIAL_MAP = Object.fromEntries(MATERIALS.map((m) => [m.id, m]));
 
-// Polohy profilů v půdorysu (pohled shora na stůl pily) dle normy ČSN EN ISO 128
 const PROFILE_ORIENTATIONS = {
   I: [
     { id: 'i-upright', label: 'I • nastojato (skrytá stojina)' },
@@ -150,7 +158,6 @@ function getProfileOrientLabel(profileName, currentOrient) {
   return found ? found.label : '';
 }
 
-// Katalog běžných ocelových profilů (hmotnost v kg/m)
 const STEEL_PROFILES = {
   'IPE 80': 6.0,
   'IPE 100': 8.1,
@@ -287,7 +294,7 @@ const INITIAL_ITEMS = [
 const PRODUCTION_API_URL = 'https://rikvan-app.vercel.app/api/analyze';
 
 // ============================================================================
-// 2. POMOCNÉ FUNKCE (VÁHA, PROFILY, GEOMETRIE ÚHLŮ, PDF MOTOR, EXCEL, DXF)
+// 2. POMOCNÉ FUNKCE (VÁHA, PROFILY, GEOMETRIE ÚHLŮ, PDF, PÁROVÁNÍ SE SKLADEM)
 // ============================================================================
 
 function toNum(val, fallback = 0) {
@@ -312,6 +319,14 @@ function formatMoney(num) {
   return `${n.toLocaleString('cs-CZ')} Kč`;
 }
 
+function todayISO() {
+  const d = new Date();
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 function sanitizeFilenamePart(str) {
   const cleaned = String(str || '')
     .trim()
@@ -321,6 +336,143 @@ function sanitizeFilenamePart(str) {
     .replace(/_+/g, '_')
     .replace(/^_+|_+$/g, '');
   return cleaned || 'Neuvedena_zakazka';
+}
+
+// Normalizace názvu profilu pro přesné párování mezi Řezným plánem a Skladem
+function normalizeProfileKey(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/trubka|tr\.?|jekl|svarovany|bezesvy|plocha|ocel|kruhova|ctvercova|sestihran|ø/g, '')
+    .replace(/[×*]/g, 'x')
+    .replace(/,/g, '.')
+    .replace(/\.0(?=\D|$)/g, '')
+    .replace(/\s+/g, '');
+}
+
+function normalizeGradeGroup(raw) {
+  const g = String(raw || '').toLowerCase().trim();
+  if (g.includes('355')) return '355';
+  if (g.includes('235') && !g.includes('p235')) return '235';
+  if (g.includes('p235') || g.includes('p265') || g.includes('16mo3')) return 'pgh';
+  if (g.includes('nerez') || g.includes('1.43') || g.includes('1.44') || g.includes('1.45') || g.includes('304') || g.includes('316')) return 'nerez';
+  if (g.includes('corten') || g.includes('1.48') || g.includes('zar')) return 'zar';
+  return g;
+}
+
+function mapToStockCardMeta(profileName, materialId, kgPerM) {
+  const cleanName = String(profileName || '').trim();
+  const norm = cleanName.toLowerCase().replace(/,/g, '.').replace(/×/g, 'x');
+  const nums = (norm.match(/\d+(?:\.\d+)?/g) || []).map(Number);
+
+  const gradeMap = {
+    S235JR: 'S235',
+    S355J2: 'S355',
+    P235GH: 'P235GH',
+    NEREZ: '1.4301',
+    ZARUVZDORNA: 'Corten',
+  };
+  const grade = gradeMap[materialId] || 'S235';
+
+  const cat = getProfileCategory(cleanName);
+  if (cat === 'TUBE' && nums.length >= 2) {
+    return {
+      category: 'Trubky',
+      calcType: 'tube',
+      name: cleanName.startsWith('Tr') ? cleanName : `Trubka ${nums[0]}×${nums[1]}`,
+      dim1: nums[0],
+      dim2: nums[1],
+      dim3: 0,
+      enProfile: '',
+      grade,
+    };
+  }
+  if (cat === 'JEKL' && nums.length >= 3) {
+    return {
+      category: 'Jekly',
+      calcType: 'rhs_10219',
+      name: cleanName.toLowerCase().includes('jekl') ? cleanName : `Jekl svařovaný ${nums[0]}×${nums[1]}×${nums[2]}`,
+      dim1: nums[0],
+      dim2: nums[1],
+      dim3: nums[2],
+      enProfile: '',
+      grade,
+    };
+  }
+  if (cat === 'FLAT' && nums.length >= 2) {
+    return {
+      category: 'Plochá ocel',
+      calcType: 'flat',
+      name: `Plochá ocel ${nums[0]}×${nums[1]}`,
+      dim1: nums[0],
+      dim2: nums[1],
+      dim3: 0,
+      enProfile: '',
+      grade,
+    };
+  }
+  if (cat === 'ROUND' && nums.length >= 1) {
+    return {
+      category: 'Kruhová ocel',
+      calcType: 'round',
+      name: `Kruhová ocel Ø ${nums[0]}`,
+      dim1: nums[0],
+      dim2: 0,
+      dim3: 0,
+      enProfile: '',
+      grade,
+    };
+  }
+  if (cat === 'I') {
+    return {
+      category: 'Nosníky HEA/HEB/I/IPE',
+      calcType: 'en_profile',
+      name: cleanName.toUpperCase(),
+      dim1: 0,
+      dim2: 0,
+      dim3: 0,
+      enProfile: cleanName.toUpperCase(),
+      grade,
+    };
+  }
+  if (cat === 'U') {
+    return {
+      category: 'Profily U / UPE',
+      calcType: 'en_profile',
+      name: cleanName.toUpperCase(),
+      dim1: 0,
+      dim2: 0,
+      dim3: 0,
+      enProfile: cleanName.toUpperCase(),
+      grade,
+    };
+  }
+  if (cat === 'L') {
+    const formattedL = cleanName.toUpperCase().replace(/X/g, '×');
+    return {
+      category: 'Profily L',
+      calcType: 'en_profile',
+      name: formattedL,
+      dim1: 0,
+      dim2: 0,
+      dim3: 0,
+      enProfile: formattedL,
+      grade,
+    };
+  }
+
+  return {
+    category: 'Ostatní',
+    calcType: 'custom_kgm',
+    name: cleanName,
+    dim1: 0,
+    dim2: 0,
+    dim3: 0,
+    enProfile: '',
+    customKgPerM: kgPerM || 10,
+    grade,
+  };
 }
 
 function detectMaterialId(raw) {
@@ -344,44 +496,35 @@ function estimateKgPerMeter(profileName, materialId = 'S235JR') {
   const raw = String(profileName || '').trim();
   const densityFactor = materialId === 'NEREZ' || materialId === 'ZARUVZDORNA' ? 7.95 / 7.85 : 1.0;
 
-  // 1) Přesná shoda v katalogu
   const directKey = Object.keys(STEEL_PROFILES).find(
     (k) => k.toLowerCase().replace(/\s+/g, '') === raw.toLowerCase().replace(/\s+/g, '')
   );
   if (directKey) return STEEL_PROFILES[directKey] * densityFactor;
 
   const normalized = raw.replace(/,/g, '.').replace(/×/g, 'x');
-  const density = materialId === 'NEREZ' || materialId === 'ZARUVZDORNA' ? 0.00795 : 0.00785; // kg / (mm^2 * m)
+  const density = materialId === 'NEREZ' || materialId === 'ZARUVZDORNA' ? 0.00795 : 0.00785;
 
-  // 2) Trubka: Tr. Ø 273 x 5 nebo Ø60.3x4
   const tubeMatch = normalized.match(/(?:TR\.?|TRUBK\w*|Ø)\s*Ø?\s*(\d+(?:\.\d+)?)\s*[x/]\s*(\d+(?:\.\d+)?)/i);
   if (tubeMatch) {
     const d = parseFloat(tubeMatch[1]);
     const t = parseFloat(tubeMatch[2]);
-    if (d > t && t > 0) {
-      const areaMm2 = Math.PI * (d - t) * t;
-      return areaMm2 * density;
-    }
+    if (d > t && t > 0) return Math.PI * (d - t) * t * density;
   }
 
-  // 3) Kulatina: Kul. Ø 20
   const roundMatch = normalized.match(/(?:KUL\.?|KR\.?|KRUH)\s*Ø?\s*(\d+(?:\.\d+)?)/i);
   if (roundMatch) {
     const d = parseFloat(roundMatch[1]);
-    return (Math.PI * (d * d)) / 4 * density;
+    return ((Math.PI * (d * d)) / 4) * density;
   }
 
-  // 4) L-profil: L 60x60x5 nebo L 80x40x6
   const lMatch = normalized.match(/^L\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)/i);
   if (lMatch) {
     const a = parseFloat(lMatch[1]);
     const b = parseFloat(lMatch[2]);
     const t = parseFloat(lMatch[3]);
-    const areaMm2 = (a + b - t) * t;
-    return areaMm2 * density;
+    return (a + b - t) * t * density;
   }
 
-  // 5) Jekl (dutý profil): Jekl 60x40x3 nebo 80x80x4
   const jeklMatch = normalized.match(
     /(?:JEKL|JAKL|TRH|RHS|SHS|J)?\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)/i
   );
@@ -390,12 +533,10 @@ function estimateKgPerMeter(profileName, materialId = 'S235JR') {
     const b = parseFloat(jeklMatch[2]);
     const t = parseFloat(jeklMatch[3]);
     if (a > 2 * t && b > 2 * t) {
-      const areaMm2 = a * b - (a - 2 * t) * (b - 2 * t);
-      return areaMm2 * density * 0.96; // zaoblení rohů
+      return (a * b - (a - 2 * t) * (b - 2 * t)) * density * 0.96;
     }
   }
 
-  // 6) Pásovina / Plochá ocel: Pl 20x2 nebo 50x5
   const flatMatch = normalized.match(/(?:PL\.?|PÁS\w*|FL)?\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)/i);
   if (flatMatch) {
     const w = parseFloat(flatMatch[1]);
@@ -403,7 +544,6 @@ function estimateKgPerMeter(profileName, materialId = 'S235JR') {
     return w * t * density;
   }
 
-  // Záložní rozumný odhad
   return 10.0 * densityFactor;
 }
 
@@ -418,42 +558,17 @@ function getAngleGeometry(angleNote, profile = '', profileOrient = '') {
   const isSingleBackslash =
     !isParallel && !isBackParallel && !isTrapezoidA && !isTrapezoidV && txt.includes('\\');
 
-  let topLeft = 6;
-  let botLeft = 6;
-  let topRight = 74;
-  let botRight = 64;
+  let topLeft = 6, botLeft = 6, topRight = 74, botRight = 64;
 
-  if (isParallel) {
-    topLeft = 14;
-    botLeft = 6;
-    topRight = 74;
-    botRight = 66;
-  } else if (isBackParallel) {
-    topLeft = 6;
-    botLeft = 14;
-    topRight = 66;
-    botRight = 74;
-  } else if (isTrapezoidA) {
-    topLeft = 14;
-    botLeft = 6;
-    topRight = 66;
-    botRight = 74;
-  } else if (isTrapezoidV) {
-    topLeft = 6;
-    botLeft = 14;
-    topRight = 74;
-    botRight = 66;
-  } else if (isSingleBackslash) {
-    topLeft = 6;
-    botLeft = 6;
-    topRight = 64;
-    botRight = 74;
-  }
+  if (isParallel) { topLeft = 14; botLeft = 6; topRight = 74; botRight = 66; }
+  else if (isBackParallel) { topLeft = 6; botLeft = 14; topRight = 66; botRight = 74; }
+  else if (isTrapezoidA) { topLeft = 14; botLeft = 6; topRight = 66; botRight = 74; }
+  else if (isTrapezoidV) { topLeft = 6; botLeft = 14; topRight = 74; botRight = 66; }
+  else if (isSingleBackslash) { topLeft = 6; botLeft = 6; topRight = 64; botRight = 74; }
 
   const hasLeftCut = topLeft !== botLeft;
   const hasRightCut = topRight !== botRight;
 
-  // Přesné napojení vnitřních čar na šikmo řezaná čela (lineární interpolace)
   const makeLine = (y, style, extend = 0) => {
     const t = (y - 3) / (21 - 3);
     const x1 = topLeft + (botLeft - topLeft) * t - extend;
@@ -465,103 +580,31 @@ function getAngleGeometry(angleNote, profile = '', profileOrient = '') {
   const lines = [];
 
   switch (orient) {
-    // I / IPE / HEA / HEB: nastojato -> obě vnější hrany příruby + skrytá stojina uprostřed (2 čárkované čáry)
-    case 'i-upright':
-      lines.push(makeLine(10, 'dashed'));
-      lines.push(makeLine(14, 'dashed'));
-      break;
-    // I / IPE / HEA / HEB: naležato -> viditelné vnitřní hrany obou přírub podél krajů (2 plné čáry)
-    case 'i-flat':
-      lines.push(makeLine(6.5, 'solid'));
-      lines.push(makeLine(17.5, 'solid'));
-      break;
-
-    // U / UPN / UPE
-    case 'u-up':
-      lines.push(makeLine(6.5, 'solid'));
-      lines.push(makeLine(17.5, 'solid'));
-      break;
-    case 'u-down':
-      lines.push(makeLine(6.5, 'dashed'));
-      lines.push(makeLine(17.5, 'dashed'));
-      break;
-    case 'u-back':
-      lines.push(makeLine(6.5, 'dashed'));
-      break;
-    case 'u-front':
-      lines.push(makeLine(17.5, 'dashed'));
-      break;
-
-    // L-profil (úhelník)
-    case 'up-back':
-      lines.push(makeLine(6.5, 'solid'));
-      break;
-    case 'up-front':
-      lines.push(makeLine(17.5, 'solid'));
-      break;
-    case 'down-back':
-      lines.push(makeLine(6.5, 'dashed'));
-      break;
-    case 'down-front':
-      lines.push(makeLine(17.5, 'dashed'));
-      break;
-
-    // T-profil
-    case 't-down':
-      lines.push(makeLine(10, 'dashed'));
-      lines.push(makeLine(14, 'dashed'));
-      break;
-    case 't-up':
-      lines.push(makeLine(10, 'solid'));
-      lines.push(makeLine(14, 'solid'));
-      break;
-
-    // Jekl (dutý profil): skryté vnitřní stěny podél obou krajů
-    case 'jekl-hollow':
-      lines.push(makeLine(6.5, 'dashed'));
-      lines.push(makeLine(17.5, 'dashed'));
-      break;
-    case 'jekl-simple':
-      break;
-
-    // Trubka: čerchovaná osa souměrnosti (+ volitelně skryté vnitřní stěny)
-    case 'tube-axis':
-      lines.push(makeLine(12, 'dashdot', 2.5));
-      break;
-    case 'tube-hollow':
-      lines.push(makeLine(6.5, 'dashed'));
-      lines.push(makeLine(12, 'dashdot', 2.5));
-      lines.push(makeLine(17.5, 'dashed'));
-      break;
-
-    // Kulatina: plný válec s čerchovanou osou souměrnosti
-    case 'round-axis':
-      lines.push(makeLine(12, 'dashdot', 2.5));
-      break;
-
-    // Pásovina / hranol: čistý vnější obrys bez vnitřních čar
-    case 'flat-solid':
-    default:
-      break;
+    case 'i-upright': lines.push(makeLine(10, 'dashed'), makeLine(14, 'dashed')); break;
+    case 'i-flat': lines.push(makeLine(6.5, 'solid'), makeLine(17.5, 'solid')); break;
+    case 'u-up': lines.push(makeLine(6.5, 'solid'), makeLine(17.5, 'solid')); break;
+    case 'u-down': lines.push(makeLine(6.5, 'dashed'), makeLine(17.5, 'dashed')); break;
+    case 'u-back': lines.push(makeLine(6.5, 'dashed')); break;
+    case 'u-front': lines.push(makeLine(17.5, 'dashed')); break;
+    case 'up-back': lines.push(makeLine(6.5, 'solid')); break;
+    case 'up-front': lines.push(makeLine(17.5, 'solid')); break;
+    case 'down-back': lines.push(makeLine(6.5, 'dashed')); break;
+    case 'down-front': lines.push(makeLine(17.5, 'dashed')); break;
+    case 't-down': lines.push(makeLine(10, 'dashed'), makeLine(14, 'dashed')); break;
+    case 't-up': lines.push(makeLine(10, 'solid'), makeLine(14, 'solid')); break;
+    case 'jekl-hollow': lines.push(makeLine(6.5, 'dashed'), makeLine(17.5, 'dashed')); break;
+    case 'tube-axis': lines.push(makeLine(12, 'dashdot', 2.5)); break;
+    case 'tube-hollow': lines.push(makeLine(6.5, 'dashed'), makeLine(12, 'dashdot', 2.5), makeLine(17.5, 'dashed')); break;
+    case 'round-axis': lines.push(makeLine(12, 'dashdot', 2.5)); break;
+    default: break;
   }
 
-  return {
-    topLeft,
-    botLeft,
-    topRight,
-    botRight,
-    hasLeftCut,
-    hasRightCut,
-    lines,
-  };
+  return { topLeft, botLeft, topRight, botRight, hasLeftCut, hasRightCut, lines };
 }
 
 function loadExternalScript(src, globalCheck) {
   return new Promise((resolve, reject) => {
-    if (globalCheck && globalCheck()) {
-      resolve();
-      return;
-    }
+    if (globalCheck && globalCheck()) { resolve(); return; }
     const existing = document.querySelector(`script[src="${src}"]`);
     if (existing) {
       existing.addEventListener('load', () => resolve());
@@ -633,11 +676,7 @@ function compressImageFileToBase64(file) {
   return new Promise((resolve, reject) => {
     const ext = (file.name.split('.').pop() || '').toLowerCase();
     if (['dng', 'raw', 'cr2', 'nef', 'arw', 'heic', 'heif'].includes(ext)) {
-      reject(
-        new Error(
-          `Soubor „${file.name}“ nelze v prohlížeči otevřít jako obrázek (zkuste JPG nebo PNG místo RAW/HEIC).`
-        )
-      );
+      reject(new Error(`Soubor „${file.name}“ nelze v prohlížeči otevřít jako obrázek (zkuste JPG nebo PNG).`));
       return;
     }
 
@@ -671,11 +710,7 @@ function compressImageFileToBase64(file) {
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(
-        new Error(
-          `Soubor „${file.name}“ nelze v prohlížeči otevřít jako obrázek (zkuste JPG nebo PNG místo RAW/HEIC).`
-        )
-      );
+      reject(new Error(`Soubor „${file.name}“ nelze otevřít jako obrázek.`));
     };
     img.src = url;
   });
@@ -689,7 +724,7 @@ function fileToBase64(file) {
       const base64 = result.includes(',') ? result.split(',')[1] : result;
       resolve(base64);
     };
-    reader.onerror = () => reject(new Error(`Nepodařilo se načíst soubor „${file.name}“. `));
+    reader.onerror = () => reject(new Error(`Nepodařilo se načíst soubor „${file.name}“.`));
     reader.readAsDataURL(file);
   });
 }
@@ -710,33 +745,19 @@ function parseExcelRowsToItems(matrix) {
   if (!Array.isArray(matrix) || matrix.length === 0) return [];
 
   let headerRowIdx = 0;
-  let colMap = {
-    length: -1,
-    qty: -1,
-    profile: -1,
-    material: -1,
-    drawing: -1,
-    position: -1,
-    angleNote: -1,
-    note: -1,
-  };
+  let colMap = { length: -1, qty: -1, profile: -1, material: -1, drawing: -1, position: -1, angleNote: -1, note: -1 };
 
   for (let r = 0; r < Math.min(matrix.length, 15); r++) {
     const row = matrix[r] || [];
     const normalized = row.map((c) =>
-      String(c || '')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .trim()
+      String(c || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
     );
     const candidate = { ...colMap };
     normalized.forEach((cell, idx) => {
       if (!cell) return;
       if (candidate.length < 0 && /(delka|length|rozmer|mm|l\s*\()/.test(cell)) candidate.length = idx;
       else if (candidate.qty < 0 && /(pocet|kus|ks|qty|mnozstvi)/.test(cell)) candidate.qty = idx;
-      else if (candidate.profile < 0 && /(profil|polozka|nazev|rozmer profilu|dimenze|trubk)/.test(cell))
-        candidate.profile = idx;
+      else if (candidate.profile < 0 && /(profil|polozka|nazev|rozmer profilu|dimenze|trubk)/.test(cell)) candidate.profile = idx;
       else if (candidate.material < 0 && /(material|jakost|ocel|mat\.?)/.test(cell)) candidate.material = idx;
       else if (candidate.drawing < 0 && /(vykres|vyk\.?|drawing)/.test(cell)) candidate.drawing = idx;
       else if (candidate.position < 0 && /(pozice|pol\.?|pos\.?)/.test(cell)) candidate.position = idx;
@@ -765,7 +786,6 @@ function parseExcelRowsToItems(matrix) {
     let angleNote = colMap.angleNote >= 0 ? String(row[colMap.angleNote] ?? '') : '';
     let note = colMap.note >= 0 ? String(row[colMap.note] ?? '') : '';
 
-    // Fallback pro bezhlavičkové tabulky
     if (colMap.length < 0) {
       const nums = row.map((c) => toNum(c, 0)).filter((n) => n > 0);
       if (nums.length >= 1) {
@@ -773,9 +793,7 @@ function parseExcelRowsToItems(matrix) {
         const small = nums.find((n) => n !== length && n <= 200);
         if (small) qty = Math.round(small);
       }
-      const textCell = row.find((c) =>
-        /(IPE|HEA|HEB|UPN|UPE|JEKL|TR\.?|Ø|L\s*\d|PL\s*\d)/i.test(String(c || ''))
-      );
+      const textCell = row.find((c) => /(IPE|HEA|HEB|UPN|UPE|JEKL|TR\.?|Ø|L\s*\d|PL\s*\d)/i.test(String(c || '')));
       if (textCell) profile = String(textCell);
     }
 
@@ -800,7 +818,6 @@ function parseExcelRowsToItems(matrix) {
   return parsed;
 }
 
-// 1D řezný optimalizátor (First-Fit Decreasing)
 function optimizeBarsForGroup(groupItems, barLengthMm, settings) {
   const kerf = Math.max(0, toNum(settings.kerf, 2));
   const trim = Math.max(0, toNum(settings.trim, 50));
@@ -850,9 +867,7 @@ function optimizeBarsForGroup(groupItems, barLengthMm, settings) {
     });
   }
 
-  // Seřadit od nejdelšího kusu
   cuts.sort((a, b) => b.length - a.length);
-
   const bars = [];
 
   cuts.forEach((cut) => {
@@ -899,10 +914,6 @@ function optimizeBarsForGroup(groupItems, barLengthMm, settings) {
   });
 }
 
-// ============================================================================
-// 3. VIZUÁLNÍ KOMPONENTA PRO PŮDORYS ÚHLU DLE ČSN EN ISO 128
-// ============================================================================
-
 function AngleSvgPreview({ angleNote, profile = '', profileOrient = '', large = false }) {
   const geom = getAngleGeometry(angleNote, profile, profileOrient);
   if (!geom) return null;
@@ -929,11 +940,7 @@ function AngleSvgPreview({ angleNote, profile = '', profileOrient = '', large = 
           stroke={ln.style === 'solid' ? '#0f172a' : '#475569'}
           strokeWidth={ln.style === 'solid' ? '1.15' : ln.style === 'dashdot' ? '0.95' : '1.0'}
           strokeDasharray={
-            ln.style === 'dashed'
-              ? '3.5 2'
-              : ln.style === 'dashdot'
-              ? '7 2 1.2 2'
-              : undefined
+            ln.style === 'dashed' ? '3.5 2' : ln.style === 'dashdot' ? '7 2 1.2 2' : undefined
           }
         />
       ))}
@@ -941,14 +948,7 @@ function AngleSvgPreview({ angleNote, profile = '', profileOrient = '', large = 
         <line x1={geom.topLeft} y1="3" x2={geom.botLeft} y2="21" stroke="#dc2626" strokeWidth="2" />
       )}
       {geom.hasRightCut && (
-        <line
-          x1={geom.topRight}
-          y1="3"
-          x2={geom.botRight}
-          y2="21"
-          stroke="#dc2626"
-          strokeWidth="2"
-        />
+        <line x1={geom.topRight} y1="3" x2={geom.botRight} y2="21" stroke="#dc2626" strokeWidth="2" />
       )}
     </svg>
   );
@@ -969,16 +969,13 @@ export default function App() {
   const [enforceClamp, setEnforceClamp] = useState(false);
   const [addReserve, setAddReserve] = useState(false);
 
-  // Ceník
   const [price6m, setPrice6m] = useState('25');
   const [price12m, setPrice12m] = useState('28');
   const [price15m, setPrice15m] = useState('32');
   const [priceCut, setPriceCut] = useState('15');
 
-  // Nastavení tyčí pro jednotlivé skupiny (6000 / 12000 / 15000 mm)
   const [groupBarLengths, setGroupBarLengths] = useState({});
 
-  // Importy & stavy
   const [appendImport, setAppendImport] = useState(false);
   const [isLoadingAi, setIsLoadingAi] = useState(false);
   const [loadingMsg, setLoadingMsg] = useState('');
@@ -986,11 +983,19 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState('');
   const [stockExportNotice, setStockExportNotice] = useState('');
 
-  // Režimy zobrazení a tisku
-  const [viewMode, setViewMode] = useState('editor'); // 'editor' | 'report'
-  const [reportTab, setReportTab] = useState('workshop'); // 'all' | 'order' | 'workshop' | 'economy'
-  const [workshopMode, setWorkshopMode] = useState('grouped'); // 'grouped' | 'single'
-  const [printOrientation, setPrintOrientation] = useState('portrait'); // 'portrait' | 'landscape'
+  // Stav synchronizace se Skladem na Disku Google
+  const [isStockSyncModalOpen, setIsStockSyncModalOpen] = useState(false);
+  const [cloudPinInput, setCloudPinInput] = useState('');
+  const [cloudUserInput, setCloudUserInput] = useState('');
+  const [deductConsumedBars, setDeductConsumedBars] = useState(true);
+  const [addLeftoverRemnants, setAddLeftoverRemnants] = useState(true);
+  const [isSyncingStock, setIsSyncingStock] = useState(false);
+  const [stockSyncError, setStockSyncError] = useState('');
+
+  const [viewMode, setViewMode] = useState('editor');
+  const [reportTab, setReportTab] = useState('workshop');
+  const [workshopMode, setWorkshopMode] = useState('grouped');
+  const [printOrientation, setPrintOrientation] = useState('portrait');
   const [checkedRows, setCheckedRows] = useState({});
   const [copiedOrder, setCopiedOrder] = useState(false);
   const [isPdfGenerating, setIsPdfGenerating] = useState(false);
@@ -1005,10 +1010,9 @@ export default function App() {
     setToastMsg(msg);
     setTimeout(() => {
       setToastMsg((prev) => (prev === msg ? '' : prev));
-    }, 4000);
+    }, 5000);
   };
 
-  // Dynamické pravidlo @page (mimo @media print, aby jej prohlížeče a tiskárny okamžitě respektovaly)
   useEffect(() => {
     const styleId = 'rikvan-dynamic-page-style';
     let tag = document.getElementById(styleId);
@@ -1049,7 +1053,6 @@ export default function App() {
     `;
   }, [printOrientation]);
 
-  // Výpočet skupin, řezných plánů a skladových zbytků
   const planData = useMemo(() => {
     const groupMap = new Map();
     items.forEach((it) => {
@@ -1125,7 +1128,6 @@ export default function App() {
     const totalCutCost = totalCuts * pCut;
     const grandTotalCost = totalMaterialCost + totalCutCost;
 
-    // Seskupené skladové zbytky pro export do aplikace Sklad pila (ignoruje prořez a odpad)
     const remnantMap = new Map();
     groups.forEach((g) => {
       const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
@@ -1139,9 +1141,11 @@ export default function App() {
           } else {
             remnantMap.set(rKey, {
               profil: g.profile,
+              materialId: g.material,
               jakost,
               delkaMm,
               pocetKs: 1,
+              kgPerM: g.kgPerM,
               zdrojovaTycMm: bar.nominalLength,
             });
           }
@@ -1151,7 +1155,6 @@ export default function App() {
     const stockRemnants = Array.from(remnantMap.values());
     const totalRemnantPieces = stockRemnants.reduce((s, r) => s + r.pocetKs, 0);
 
-    // Řádky pro dílenskou rozpisku
     const flatRows = [];
     groups.forEach((g) => {
       g.bars.forEach((bar) => {
@@ -1250,7 +1253,6 @@ export default function App() {
     workshopMode,
   ]);
 
-  // Dynamické škálování písma v náhledu a přímém tisku pro maximální čitelnost (60letý pracovník)
   const adaptivePrintSizing = useMemo(() => {
     const count = planData.flatRows.length;
     if (printOrientation === 'landscape') {
@@ -1258,12 +1260,230 @@ export default function App() {
       if (count <= 28) return { fontSize: '11.5px', cellPad: '4px 6px' };
       return { fontSize: '10.5px', cellPad: '2.8px 5px' };
     }
-    // A4 na výšku
     if (count <= 22) return { fontSize: '13px', cellPad: '6px 6px' };
     if (count <= 34) return { fontSize: '11.5px', cellPad: '4px 5px' };
     if (count <= 48) return { fontSize: '10.5px', cellPad: '2.6px 4.5px' };
     return { fontSize: '9.6px', cellPad: '2px 4px' };
   }, [planData.flatRows.length, printOrientation]);
+
+  // ==========================================================================
+  // PŘÍMÉ ODESLÁNÍ ÚBYTKŮ A ZBYTKŮ DO SKLADU NA DISKU GOOGLE
+  // ==========================================================================
+
+  const openStockSyncModal = () => {
+    setCloudPinInput((localStorage.getItem(CLOUD_PIN_KEY) || '').trim());
+    setCloudUserInput((localStorage.getItem(CLOUD_USER_KEY) || 'Pila').trim());
+    setStockSyncError('');
+    setDeductConsumedBars(true);
+    setAddLeftoverRemnants(true);
+    setIsStockSyncModalOpen(true);
+  };
+
+  const executeDirectStockSync = async () => {
+    const pin = String(cloudPinInput || '').trim();
+    const user = String(cloudUserInput || 'Pila').trim() || 'Pila';
+    if (!pin) {
+      setStockSyncError('Zadejte prosím firemní PIN (např. 1234).');
+      return;
+    }
+    if (!deductConsumedBars && !addLeftoverRemnants) {
+      setStockSyncError('Zaškrtněte alespoň jednu akci (odečtení spotřeby nebo uložení zbytků).');
+      return;
+    }
+
+    localStorage.setItem(CLOUD_PIN_KEY, pin);
+    localStorage.setItem(CLOUD_USER_KEY, user);
+    setIsSyncingStock(true);
+    setStockSyncError('');
+
+    try {
+      // 1. Načteme aktuální sklad z Disku Google
+      const getUrl = `${GOOGLE_SCRIPT_URL}?pin=${encodeURIComponent(pin)}&_t=${Date.now()}`;
+      const getResp = await fetch(getUrl, { method: 'GET', redirect: 'follow' });
+      const getJson = await getResp.json();
+
+      if (!getJson.ok) {
+        throw new Error(getJson.error || 'Neplatný PIN nebo chyba při čtení skladu.');
+      }
+
+      const serverVersion = Number(getJson.version) || 0;
+      const currentStock =
+        getJson.data && Array.isArray(getJson.data.stockData)
+          ? JSON.parse(JSON.stringify(getJson.data.stockData))
+          : [];
+      const processedExports =
+        getJson.data && Array.isArray(getJson.data.processedExports)
+          ? [...getJson.data.processedExports]
+          : [];
+
+      const zakazkaLabel = String(orderNumber || 'ZAK-2026').trim();
+      const today = todayISO();
+      let deductedBarsCount = 0;
+      let notFoundBarsCount = 0;
+      let addedRemnantsCount = 0;
+
+      // 2. Odečtení spotřebovaných celých tyčí ze Skladu
+      if (deductConsumedBars) {
+        planData.groups.forEach((g) => {
+          const targetProfNorm = normalizeProfileKey(g.profile);
+          const targetGradeGrp = normalizeGradeGroup(g.material);
+          const barLenMm = Math.round(g.selectedBarLen);
+          let toDeduct = g.bars.length;
+
+          // Nejprve hledáme přesnou délku tyče (např. 6000 mm) se shodným profilem a jakostí
+          for (const card of currentStock) {
+            if (toDeduct <= 0 || card.calcType === 'fixed' || !Array.isArray(card.items)) continue;
+            const cProf = normalizeProfileKey(card.enProfile || card.name);
+            const cGrade = normalizeGradeGroup(card.grade);
+            if (cProf === targetProfNorm && cGrade === targetGradeGrp) {
+              const exactRow = card.items.find((it) => Math.round(Number(it.lengthMm)) === barLenMm && Number(it.pieces) > 0);
+              if (exactRow) {
+                const take = Math.min(Number(exactRow.pieces), toDeduct);
+                exactRow.pieces -= take;
+                toDeduct -= take;
+                deductedBarsCount += take;
+              }
+            }
+          }
+
+          // Pokud přesná délka 6000 mm nestačila, zkusíme odečíst z delších tyčí (např. 12000 mm)
+          if (toDeduct > 0) {
+            for (const card of currentStock) {
+              if (toDeduct <= 0 || card.calcType === 'fixed' || !Array.isArray(card.items)) continue;
+              const cProf = normalizeProfileKey(card.enProfile || card.name);
+              const cGrade = normalizeGradeGroup(card.grade);
+              if (cProf === targetProfNorm && cGrade === targetGradeGrp) {
+                for (const row of card.items) {
+                  if (toDeduct <= 0) break;
+                  const rLen = Math.round(Number(row.lengthMm));
+                  if (rLen > barLenMm && Number(row.pieces) > 0) {
+                    const take = Math.min(Number(row.pieces), toDeduct);
+                    row.pieces -= take;
+                    toDeduct -= take;
+                    deductedBarsCount += take;
+                    const rest = rLen - barLenMm;
+                    if (rest > 0) {
+                      const sameRest = card.items.find((r) => Math.round(Number(r.lengthMm)) === rest);
+                      if (sameRest) sameRest.pieces += take;
+                      else card.items.push({ pieces: take, lengthMm: rest });
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          if (toDeduct > 0) {
+            notFoundBarsCount += toDeduct;
+          }
+        });
+
+        // Vyčistit prázdné řádky s 0 kusy a prázdné karty
+        for (let i = currentStock.length - 1; i >= 0; i--) {
+          const card = currentStock[i];
+          if (card.calcType === 'fixed') continue;
+          card.items = (card.items || []).filter((r) => Number(r.pieces) > 0 && Number(r.lengthMm) > 0);
+          if (card.items.length === 0) {
+            currentStock.splice(i, 1);
+          }
+        }
+      }
+
+      // 3. Přičtení vzniklých použitelných zbytků na Sklad
+      if (addLeftoverRemnants && planData.stockRemnants.length > 0) {
+        const originNote = `Zbytek z pily: ${zakazkaLabel}`;
+        planData.stockRemnants.forEach((rem, idx) => {
+          const targetProfNorm = normalizeProfileKey(rem.profil);
+          const targetGradeGrp = normalizeGradeGroup(rem.materialId);
+          const remLenMm = Math.round(rem.delkaMm);
+          const remPcs = Math.round(rem.pocetKs);
+
+          let matchedCard = null;
+          for (const card of currentStock) {
+            if (card.calcType === 'fixed' || !Array.isArray(card.items)) continue;
+            const cProf = normalizeProfileKey(card.enProfile || card.name);
+            const cGrade = normalizeGradeGroup(card.grade);
+            if (cProf === targetProfNorm && cGrade === targetGradeGrp) {
+              matchedCard = card;
+              break;
+            }
+          }
+
+          if (matchedCard) {
+            const exactLenRow = matchedCard.items.find((r) => Math.round(Number(r.lengthMm)) === remLenMm);
+            if (exactLenRow) {
+              exactLenRow.pieces = (Number(exactLenRow.pieces) || 0) + remPcs;
+            } else {
+              matchedCard.items.push({ pieces: remPcs, lengthMm: remLenMm });
+            }
+            if (!matchedCard.note) matchedCard.note = originNote;
+            else if (!matchedCard.note.includes(originNote)) matchedCard.note = `${matchedCard.note} | ${originNote}`;
+          } else {
+            const cardMeta = mapToStockCardMeta(rem.profil, rem.materialId, rem.kgPerM);
+            currentStock.push({
+              id: `rem-plan-${Date.now()}-${idx}`,
+              ...cardMeta,
+              purchaseDate: today,
+              addedDate: today,
+              note: originNote,
+              items: [{ pieces: remPcs, lengthMm: remLenMm }],
+            });
+          }
+          addedRemnantsCount += remPcs;
+        });
+      }
+
+      // 4. Zapsat do historie zpracovaných exportů a odeslat zpět na Disk Google
+      processedExports.push({
+        exportId: `PLAN-${zakazkaLabel}-${Date.now()}`,
+        zakazka: zakazkaLabel,
+        datumCas: new Date().toISOString(),
+        importedAt: new Date().toLocaleString('cs-CZ'),
+      });
+
+      const actionParts = [];
+      if (deductedBarsCount > 0) actionParts.push(`-${deductedBarsCount} tyčí`);
+      if (addedRemnantsCount > 0) actionParts.push(`+${addedRemnantsCount} zbytků`);
+      const actionNote = `Řezný plán ${zakazkaLabel} (${actionParts.join(', ') || 'synchronizace'})`;
+
+      const postResp = await fetch(GOOGLE_SCRIPT_URL, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          pin,
+          updatedBy: user,
+          actionNote,
+          expectedVersion: serverVersion,
+          force: false,
+          stockData: currentStock,
+          processedExports,
+        }),
+      });
+
+      const postJson = await postResp.json();
+      if (!postJson.ok) {
+        throw new Error(postJson.error || 'Chyba při ukládání změn na Disk Google.');
+      }
+
+      setIsStockSyncModalOpen(false);
+      const summary = [
+        deductConsumedBars ? `odečteno ${deductedBarsCount} ks tyčí` : null,
+        addLeftoverRemnants ? `přičteno ${addedRemnantsCount} ks zbytků` : null,
+        notFoundBarsCount > 0 ? `(${notFoundBarsCount} tyčí na skladě nebylo v evidenci)` : null,
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+      const fullMsg = `Sklad na Disku Google aktualizován (v${postJson.version}): ${summary}.`;
+      setStockExportNotice(fullMsg);
+      showToast(fullMsg);
+    } catch (err) {
+      setStockSyncError(err.message || 'Nepodařilo se spojit se Skladem na Disku Google.');
+    } finally {
+      setIsSyncingStock(false);
+    }
+  };
 
   // ==========================================================================
   // CRUD POLOŽEK
@@ -1333,10 +1553,6 @@ export default function App() {
     );
   };
 
-  // ==========================================================================
-  // EXPORT SKLADOVÝCH ZBYTKŮ PRO APLIKACI SKLAD PILA (JSON)
-  // ==========================================================================
-
   const handleExportStockRemnants = () => {
     const polozky = planData.stockRemnants;
     if (!polozky || polozky.length === 0) return;
@@ -1354,25 +1570,12 @@ export default function App() {
     const datumCas = `${yyyy}-${mm}-${dd}T${hh}:${min}:${ss}`;
     const zakazka = String(orderNumber || '').trim() || 'Neuvedená zakázka';
 
-    const payload = {
-      exportId,
-      zdroj: 'ReznyPlan',
-      zakazka,
-      datumCas,
-      polozky,
-    };
-
+    const payload = { exportId, zdroj: 'ReznyPlan', zakazka, datumCas, polozky };
     const safeZakazka = sanitizeFilenamePart(zakazka);
     const filename = `zbytky_${safeZakazka}_${yyyy}-${mm}-${dd}_${hh}-${min}.json`;
 
     downloadFile(filename, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
-
-    const countItems = polozky.length;
-    const totalPieces = planData.totalRemnantPieces;
-    const polozkyWord =
-      countItems === 1 ? 'položka' : countItems >= 2 && countItems <= 4 ? 'položky' : 'položek';
-    const confirmText = `Vyexportováno pro Sklad pila: ${countItems} ${polozkyWord} (celkem ${totalPieces} ks) → ${filename}`;
-
+    const confirmText = `Stažen soubor JSON (${planData.totalRemnantPieces} ks zbytků) → ${filename}`;
     setStockExportNotice(confirmText);
     showToast(confirmText);
   };
@@ -1387,9 +1590,7 @@ export default function App() {
         ?.map((p) => p.text || '')
         .join('\n') || '';
     const jsonMatch = rawText.match(/\[[\s\S]*\]/);
-    if (!jsonMatch) {
-      throw new Error('AI vrátila nečitelnou odpověď – nebyl nalezen seznam položek.');
-    }
+    if (!jsonMatch) throw new Error('AI vrátila nečitelnou odpověď – nebyl nalezen seznam položek.');
     const rows = JSON.parse(jsonMatch[0]);
     if (!Array.isArray(rows)) return [];
 
@@ -1422,8 +1623,7 @@ Každý objekt musí mít klíče:
 - "drawing": číslo výkresu (pokud je uvedeno, jinak "")
 - "position": číslo pozice (jinak "")
 - "angleNote": úhel řezu (např. "45° // 45°", "30° /", jinak "")
-- "note": poznámka, norma nebo díry (např. "EN10216-5", "2× Ø 14", jinak "")
-Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky bez délky nebo součtové řádky.`;
+- "note": poznámka, norma nebo díry (např. "EN10216-5", "2× Ø 14", jinak "")`;
 
     const payload = {
       contents: [
@@ -1445,15 +1645,8 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
 
     const bodyText = await res.text();
     let parsed;
-    try {
-      parsed = JSON.parse(bodyText);
-    } catch {
-      parsed = { error: bodyText };
-    }
-
-    if (!res.ok) {
-      throw new Error(parsed?.error || `Chyba serveru (${res.status}).`);
-    }
+    try { parsed = JSON.parse(bodyText); } catch { parsed = { error: bodyText }; }
+    if (!res.ok) throw new Error(parsed?.error || `Chyba serveru (${res.status}).`);
     return extractItemsFromAiPayload(parsed);
   };
 
@@ -1502,9 +1695,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
         if (f.size > 4.2 * 1024 * 1024) {
-          throw new Error(
-            `Soubor „${f.name}“ má více než 4,2 MB (limit serveru). Rozdělte jej nebo uložte v menším rozlišení.`
-          );
+          throw new Error(`Soubor „${f.name}“ má více než 4,2 MB.`);
         }
         setLoadingMsg(`Čtu PDF ${i + 1} / ${files.length} (${f.name})...`);
         const base64 = await fileToBase64(f);
@@ -1543,10 +1734,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
       const buffer = await file.arrayBuffer();
       const workbook = window.XLSX.read(buffer, { type: 'array' });
       const sheetName = workbook.SheetNames[0];
-      const matrix = window.XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
-        header: 1,
-        defval: '',
-      });
+      const matrix = window.XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: '' });
       const imported = parseExcelRowsToItems(matrix);
       if (imported.length === 0) {
         setErrorMsg('V Excel souboru nebyly nalezeny platné délky a kusy.');
@@ -1575,10 +1763,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
 
       for (let i = 0; i < lines.length - 1; i += 2) {
         if (lines[i] === '0' && lines[i + 1] === 'LINE') {
-          let x1 = 0,
-            y1 = 0,
-            x2 = 0,
-            y2 = 0;
+          let x1 = 0, y1 = 0, x2 = 0, y2 = 0;
           let j = i + 2;
           while (j < lines.length - 1 && lines[j] !== '0') {
             const code = lines[j];
@@ -1597,7 +1782,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
       }
 
       if (grouped.size === 0) {
-        setErrorMsg('V DXF souboru nebyly nalezeny žádné úsečky (LINE) v rozsahu 50–15 000 mm.');
+        setErrorMsg('V DXF souboru nebyly nalezeny žádné úsečky (LINE).');
         return;
       }
 
@@ -1622,7 +1807,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
   };
 
   // ==========================================================================
-  // GENERÁTOR SKUTEČNÉHO VEKTOROVÉHO PDF (PRO WHATSAPP, E-MAIL I TISK)
+  // GENERÁTOR PDF
   // ==========================================================================
 
   const buildPdfDocument = async () => {
@@ -1656,31 +1841,18 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
     const showDetail = planData.hasAnyAngle;
     const showNote = planData.hasAnyNote;
 
-    // Optimální velikost písma pro maximální využití A4 a skvělou čitelnost (60+ pracovník)
-    const availH = pageH - 25; // hlavička + patička
+    const availH = pageH - 25;
     const rowCountWithHeader = Math.max(1, rows.length + 2);
     const idealRowH = availH / rowCountWithHeader;
 
     let fontSize = 10.5;
     let cellPadV = 2.0;
-    if (idealRowH < 4.8) {
-      fontSize = 8.4;
-      cellPadV = 0.85;
-    } else if (idealRowH < 5.7) {
-      fontSize = 9.2;
-      cellPadV = 1.05;
-    } else if (idealRowH < 6.8) {
-      fontSize = 9.8;
-      cellPadV = 1.35;
-    } else if (idealRowH < 8.5) {
-      fontSize = 10.6;
-      cellPadV = 1.85;
-    } else {
-      fontSize = 11.4;
-      cellPadV = 2.4;
-    }
+    if (idealRowH < 4.8) { fontSize = 8.4; cellPadV = 0.85; }
+    else if (idealRowH < 5.7) { fontSize = 9.2; cellPadV = 1.05; }
+    else if (idealRowH < 6.8) { fontSize = 9.8; cellPadV = 1.35; }
+    else if (idealRowH < 8.5) { fontSize = 10.6; cellPadV = 1.85; }
+    else { fontSize = 11.4; cellPadV = 2.4; }
 
-    // Čisté záhlaví
     const drawPageHeader = () => {
       doc.setFont(fontName, 'bold');
       doc.setFontSize(9.5);
@@ -1701,21 +1873,16 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
       doc.line(margin, margin + 6.5, pageW - margin, margin + 6.5);
     };
 
-    // Sloupce tabulky
     const columns = [
       { header: txt('TYČ'), key: 'tyc', align: 'center', w: 12 },
       { header: txt('VYK.'), key: 'vyk', align: 'center', w: 15 },
       { header: txt('POL.'), key: 'pol', align: 'center', w: 11 },
       { header: txt('KS'), key: 'ks', align: 'center', w: 10 },
-      { header: txt('MATERIÁL – DÉLKA (MM)'), key: 'matLen', align: 'center', w: 0 }, // pružný sloupec
+      { header: txt('MATERIÁL – DÉLKA (MM)'), key: 'matLen', align: 'center', w: 0 },
       { header: txt('MAT.'), key: 'mat', align: 'center', w: 19 },
     ];
-    if (showDetail) {
-      columns.push({ header: txt('DETAIL'), key: 'detail', align: 'center', w: isLandscape ? 42 : 34 });
-    }
-    if (showNote) {
-      columns.push({ header: txt('POZNÁMKA'), key: 'note', align: 'left', w: isLandscape ? 44 : 30 });
-    }
+    if (showDetail) columns.push({ header: txt('DETAIL'), key: 'detail', align: 'center', w: isLandscape ? 42 : 34 });
+    if (showNote) columns.push({ header: txt('POZNÁMKA'), key: 'note', align: 'left', w: isLandscape ? 44 : 30 });
     columns.push({ header: txt('HMOTNOST'), key: 'kg', align: 'right', w: 20 });
     columns.push({ header: txt('OK'), key: 'ok', align: 'center', w: 9 });
 
@@ -1723,10 +1890,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
     const flexW = Math.max(42, contentW - fixedSum);
     const columnStyles = {};
     columns.forEach((c, idx) => {
-      columnStyles[idx] = {
-        halign: c.align,
-        cellWidth: c.w === 0 ? flexW : c.w,
-      };
+      columnStyles[idx] = { halign: c.align, cellWidth: c.w === 0 ? flexW : c.w };
     });
 
     const matColIdx = columns.findIndex((c) => c.key === 'mat');
@@ -1735,22 +1899,14 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
 
     const bodyRows = rows.map((r) => {
       const mInfo = MATERIAL_MAP[r.material] || MATERIAL_MAP.S235JR;
-      const cells = [
-        txt(r.tyc),
-        txt(r.vyk),
-        txt(r.pol),
-        txt(String(r.ks)),
-        txt(`${r.profile}  –  ${r.length}`),
-        txt(mInfo.shortLabel),
-      ];
-      if (showDetail) cells.push(''); // kreslí se ručně (popisek + vektorový nákres)
+      const cells = [txt(r.tyc), txt(r.vyk), txt(r.pol), txt(String(r.ks)), txt(`${r.profile}  –  ${r.length}`), txt(mInfo.shortLabel)];
+      if (showDetail) cells.push('');
       if (showNote) cells.push(txt(r.note || ''));
       cells.push(txt(`${formatNum(r.rowKg, 1)} kg`));
-      cells.push(''); // kreslí se čtvereček OK
+      cells.push('');
       return cells;
     });
 
-    // Součtový řádek CELKEM na konec těla tabulky (aby se neopakoval na každé stránce)
     const totalRow = columns.map((c) => {
       if (c.key === 'tyc') return txt('CELKEM');
       if (c.key === 'ks') return txt(String(planData.totalPieces));
@@ -1819,15 +1975,12 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
 
         const r = rows[idx];
         const prev = idx > 0 ? rows[idx - 1] : null;
-
-        // 1) Výrazná vodorovná čára při změně profilu nebo materiálu
         if (prev && (prev.material !== r.material || prev.profile !== r.profile)) {
           doc.setDrawColor(30, 41, 59);
           doc.setLineWidth(0.55);
           doc.line(data.cell.x, data.cell.y, data.cell.x + data.cell.width, data.cell.y);
         }
 
-        // 2) Barevné podtržení jakosti (šetří inkoust)
         if (data.column.index === matColIdx) {
           const mInfo = MATERIAL_MAP[r.material] || MATERIAL_MAP.S235JR;
           const [rr, gg, bb] = mInfo.pdfRgb || [148, 163, 184];
@@ -1838,7 +1991,6 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
           doc.line(data.cell.x + padX, uy, data.cell.x + data.cell.width - padX, uy);
         }
 
-        // 3) Vektorový nákres úhlu + popisek v buňce Detail (dle ČSN EN ISO 128)
         if (detailColIdx >= 0 && data.column.index === detailColIdx && r.angleNote) {
           const geom = getAngleGeometry(r.angleNote, r.profile, r.profileOrient);
           if (geom) {
@@ -1852,9 +2004,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
             doc.setFont(fontName, 'bold');
             doc.setFontSize(Math.max(7.6, fontSize - 0.9));
             doc.setTextColor(15, 23, 42);
-            doc.text(txt(r.angleNote), ox - 1.2, data.cell.y + data.cell.height / 2 + 1.0, {
-              align: 'right',
-            });
+            doc.text(txt(r.angleNote), ox - 1.2, data.cell.y + data.cell.height / 2 + 1.0, { align: 'right' });
 
             const pTL = [ox + geom.topLeft * sx, oy + 3 * sy];
             const pTR = [ox + geom.topRight * sx, oy + 3 * sy];
@@ -1894,7 +2044,6 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
           }
         }
 
-        // 4) Čtvereček OK
         if (data.column.index === okColIdx) {
           const boxSize = Math.min(3.4, data.cell.height - 1.6);
           const bx = data.cell.x + (data.cell.width - boxSize) / 2;
@@ -1909,7 +2058,6 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
       },
     });
 
-    // Číslování stránek
     const pageCount = doc.internal.getNumberOfPages();
     for (let i = 1; i <= pageCount; i++) {
       doc.setPage(i);
@@ -1939,10 +2087,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
       if (mode === 'share' && navigator.share && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
         await navigator.share({
           title: `Rozpiska řezání ${orderNumber}`,
-          text: `Dílenská rozpiska ${orderNumber} (${planData.totalBars} tyčí, ${formatNum(
-            planData.totalBuyKg,
-            1
-          )} kg)`,
+          text: `Dílenská rozpiska ${orderNumber} (${planData.totalBars} tyčí, ${formatNum(planData.totalBuyKg, 1)} kg)`,
           files: [pdfFile],
         });
         showToast('PDF soubor byl předán ke sdílení.');
@@ -1951,17 +2096,11 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
         showToast(`Soubor ${fileName} byl stažen.`);
       }
     } catch (err) {
-      if (err?.name !== 'AbortError') {
-        setErrorMsg(err?.message || 'Nepodařilo se vygenerovat PDF.');
-      }
+      if (err?.name !== 'AbortError') setErrorMsg(err?.message || 'Nepodařilo se vygenerovat PDF.');
     } finally {
       setIsPdfGenerating(false);
     }
   };
-
-  // ==========================================================================
-  // KOPIROVÁNÍ OBJEDNÁVKY & CNC EXPORT
-  // ==========================================================================
 
   const copyOrderSummary = async () => {
     const lines = [
@@ -2025,19 +2164,11 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
     });
 
     if (format === 'json') {
-      downloadFile(
-        `cnc-plan-${orderNumber}.json`,
-        JSON.stringify(flatCuts, null, 2),
-        'application/json'
-      );
+      downloadFile(`cnc-plan-${orderNumber}.json`, JSON.stringify(flatCuts, null, 2), 'application/json');
     } else if (format === 'csv') {
-      const head =
-        'Zakazka;Profil;Jakost;Tyc;DelkaTyce_mm;Poradi;DelkaKusu_mm;Vykres;Pozice;Uhel;PolohaProfilu;Poznamka\n';
+      const head = 'Zakazka;Profil;Jakost;Tyc;DelkaTyce_mm;Poradi;DelkaKusu_mm;Vykres;Pozice;Uhel;PolohaProfilu;Poznamka\n';
       const body = flatCuts
-        .map(
-          (r) =>
-            `${r.zakazka};${r.profil};${r.jakost};${r.tycCislo};${r.delkaTyceMm};${r.rezPoradi};${r.delkaKusuMm};${r.vykres};${r.pozice};${r.uhel};${r.polohaProfilu};${r.poznamka}`
-        )
+        .map((r) => `${r.zakazka};${r.profil};${r.jakost};${r.tycCislo};${r.delkaTyceMm};${r.rezPoradi};${r.delkaKusuMm};${r.vykres};${r.pozice};${r.uhel};${r.polohaProfilu};${r.poznamka}`)
         .join('\n');
       downloadFile(`cnc-plan-${orderNumber}.csv`, '\uFEFF' + head + body, 'text/csv;charset=utf-8');
     } else {
@@ -2045,12 +2176,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
         `CNC ŘEZNÝ PLÁN – ${orderNumber}`,
         `Celkem řezů: ${planData.totalCuts} | Tyčí: ${planData.totalBars}`,
         '====================================================',
-        ...flatCuts.map(
-          (r) =>
-            `Tyč #${r.tycCislo} | ${r.profil} (${r.jakost}) | ${r.delkaKusuMm} mm | Pol. ${
-              r.pozice || '-'
-            } | ${r.uhel || '90°'} ${r.polohaProfilu ? `[${r.polohaProfilu}]` : ''} | ${r.poznamka}`
-        ),
+        ...flatCuts.map((r) => `Tyč #${r.tycCislo} | ${r.profil} (${r.jakost}) | ${r.delkaKusuMm} mm | Pol. ${r.pozice || '-'} | ${r.uhel || '90°'} ${r.polohaProfilu ? `[${r.polohaProfilu}]` : ''} | ${r.poznamka}`),
       ];
       downloadFile(`cnc-plan-${orderNumber}.txt`, lines.join('\n'), 'text/plain;charset=utf-8');
     }
@@ -2068,7 +2194,6 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
 
     return (
       <div className="min-h-screen print:min-h-0 bg-slate-100 print:bg-white text-slate-900 pb-10 print:pb-0">
-        {/* Horní lišta reportu (netiskne se) */}
         <div className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-3 sm:px-5 py-2.5">
           <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
             <button
@@ -2092,9 +2217,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                   type="button"
                   onClick={() => setReportTab(t.id)}
                   className={`h-8 px-3 rounded-lg text-xs sm:text-sm font-bold transition ${
-                    reportTab === t.id
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                    reportTab === t.id ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {t.label}
@@ -2109,11 +2232,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                 onClick={() => handleDownloadOrSharePdf('share')}
                 className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
               >
-                {isPdfGenerating ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Send className="w-3.5 h-3.5" />
-                )}
+                {isPdfGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
                 Odeslat PDF
               </button>
               <button
@@ -2137,15 +2256,12 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
           </div>
         </div>
 
-        {/* Hlášky v reportu */}
         {(errorMsg || toastMsg) && (
           <div className="no-print max-w-6xl mx-auto px-3 pt-3">
             {errorMsg && (
               <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl px-3.5 py-2.5 text-xs font-semibold flex items-center justify-between gap-2">
                 <span>{errorMsg}</span>
-                <button type="button" onClick={() => setErrorMsg('')}>
-                  <X className="w-4 h-4" />
-                </button>
+                <button type="button" onClick={() => setErrorMsg('')}><X className="w-4 h-4" /></button>
               </div>
             )}
             {toastMsg && (
@@ -2157,14 +2273,11 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
         )}
 
         <div className={`${sheetMaxWidth} mx-auto px-2 sm:px-4 pt-4 print:p-0 print:max-w-none space-y-5`}>
-          {/* SEKCE: OBJEDNÁVKA */}
           {(reportTab === 'all' || reportTab === 'order') && (
             <div className="bg-white rounded-2xl print:rounded-none border border-slate-200 print:border-0 p-4 sm:p-6 print:p-0 shadow-xs print:shadow-none">
               <div className="flex items-baseline justify-between border-b-2 border-slate-900 pb-2 mb-3">
                 <div className="flex items-baseline gap-3">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                    Objednávka hutního materiálu
-                  </span>
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">Objednávka hutního materiálu</span>
                   <span className="text-lg font-black text-slate-900">{orderNumber}</span>
                 </div>
                 <span className="text-xs font-semibold text-slate-500">{todayStr}</span>
@@ -2188,10 +2301,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                         <tr key={g.key} className="border-b border-slate-200">
                           <td className="py-2 px-2 font-bold text-slate-900">{g.profile}</td>
                           <td className="py-2 px-2 text-center font-bold">
-                            <span
-                              className="inline-block px-1 pb-0.5 border-b-2"
-                              style={{ borderBottomColor: mInfo.printUnderline }}
-                            >
+                            <span className="inline-block px-1 pb-0.5 border-b-2" style={{ borderBottomColor: mInfo.printUnderline }}>
                               {mInfo.shortLabel}
                             </span>
                           </td>
@@ -2199,27 +2309,15 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                             {g.bars.length} ks × {g.selectedBarLen / 1000} m
                           </td>
                           <td className="py-2 px-2 text-right">{formatNum(g.buyMeters, 1)} m</td>
-                          <td className="py-2 px-2 text-right font-bold">
-                            {formatNum(g.buyKg, 1)} kg
-                          </td>
+                          <td className="py-2 px-2 text-right font-bold">{formatNum(g.buyKg, 1)} kg</td>
                         </tr>
                       );
                     })}
                     <tr className="bg-slate-50 font-extrabold border-t-2 border-slate-800">
-                      <td colSpan={2} className="py-2 px-2">
-                        CELKEM K NÁKUPU
-                      </td>
+                      <td colSpan={2} className="py-2 px-2">CELKEM K NÁKUPU</td>
                       <td className="py-2 px-2 text-center">{planData.totalBars} ks tyčí</td>
-                      <td className="py-2 px-2 text-right">
-                        {formatNum(
-                          planData.groups.reduce((s, g) => s + g.buyMeters, 0),
-                          1
-                        )}{' '}
-                        m
-                      </td>
-                      <td className="py-2 px-2 text-right">
-                        {formatNum(planData.totalBuyKg, 1)} kg
-                      </td>
+                      <td className="py-2 px-2 text-right">{formatNum(planData.groups.reduce((s, g) => s + g.buyMeters, 0), 1)} m</td>
+                      <td className="py-2 px-2 text-right">{formatNum(planData.totalBuyKg, 1)} kg</td>
                     </tr>
                   </tbody>
                 </table>
@@ -2227,14 +2325,8 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
             </div>
           )}
 
-          {/* SEKCE: DÍLENSKÁ ROZPISKA */}
           {(reportTab === 'all' || reportTab === 'workshop') && (
-            <div
-              className={`bg-white rounded-2xl print:rounded-none border border-slate-200 print:border-0 p-3.5 sm:p-5 print:p-0 shadow-xs print:shadow-none ${
-                reportTab === 'all' ? 'print-break-before' : ''
-              }`}
-            >
-              {/* Ovládání rozpisky – jen tlačítko Tisk A4, orientace a sloučení (netiskne se) */}
+            <div className={`bg-white rounded-2xl print:rounded-none border border-slate-200 print:border-0 p-3.5 sm:p-5 print:p-0 shadow-xs print:shadow-none ${reportTab === 'all' ? 'print-break-before' : ''}`}>
               <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-200">
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -2250,22 +2342,14 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                     <button
                       type="button"
                       onClick={() => setPrintOrientation('portrait')}
-                      className={`h-8 px-2.5 rounded-lg text-xs font-bold transition ${
-                        printOrientation === 'portrait'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-bold transition ${printOrientation === 'portrait' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
                     >
                       A4 na výšku
                     </button>
                     <button
                       type="button"
                       onClick={() => setPrintOrientation('landscape')}
-                      className={`h-8 px-2.5 rounded-lg text-xs font-bold transition ${
-                        printOrientation === 'landscape'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-bold transition ${printOrientation === 'landscape' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
                     >
                       A4 na šířku
                     </button>
@@ -2276,185 +2360,86 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                   <button
                     type="button"
                     onClick={() => setWorkshopMode('grouped')}
-                    className={`h-8 px-3 rounded-lg text-xs font-bold transition ${
-                      workshopMode === 'grouped'
-                        ? 'bg-indigo-600 text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
+                    className={`h-8 px-3 rounded-lg text-xs font-bold transition ${workshopMode === 'grouped' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
                   >
                     Sloučené kusy
                   </button>
                   <button
                     type="button"
                     onClick={() => setWorkshopMode('single')}
-                    className={`h-8 px-3 rounded-lg text-xs font-bold transition ${
-                      workshopMode === 'single'
-                        ? 'bg-indigo-600 text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
+                    className={`h-8 px-3 rounded-lg text-xs font-bold transition ${workshopMode === 'single' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
                   >
                     Po 1 ks
                   </button>
                 </div>
               </div>
 
-              {/* Čisté záhlaví dílenské rozpisky */}
               <div className="flex flex-wrap items-baseline justify-between gap-2 pb-1.5 mb-2 border-b-2 border-slate-900">
                 <div className="flex items-baseline gap-3">
-                  <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-600">
-                    ROZPISKA ŘEZÁNÍ
-                  </span>
+                  <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-600">ROZPISKA ŘEZÁNÍ</span>
                   <span className="text-lg font-black text-slate-950">{orderNumber}</span>
                 </div>
                 <span className="text-xs font-semibold text-slate-600">{todayStr}</span>
               </div>
 
-              {/* Dílenská tabulka */}
               <div className="overflow-x-auto">
-                <table
-                  className="w-full border-collapse border-t-[1.5px] border-b-[1.5px] border-slate-900 bg-white"
-                  style={{ fontSize: adaptivePrintSizing.fontSize }}
-                >
+                <table className="w-full border-collapse border-t-[1.5px] border-b-[1.5px] border-slate-900 bg-white" style={{ fontSize: adaptivePrintSizing.fontSize }}>
                   <thead>
                     <tr className="border-b-[1.5px] border-slate-900 text-[10.5px] font-extrabold uppercase tracking-wide text-slate-700">
-                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">
-                        TYČ
-                      </th>
-                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">
-                        VYK.
-                      </th>
-                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">
-                        POL.
-                      </th>
-                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">
-                        KS
-                      </th>
-                      <th className="py-1.5 px-2 text-center whitespace-nowrap border-r border-slate-200">
-                        MATERIÁL – DÉLKA (MM)
-                      </th>
-                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">
-                        MAT.
-                      </th>
-                      {planData.hasAnyAngle && (
-                        <th className="py-1.5 px-2 text-center whitespace-nowrap border-r border-slate-200">
-                          DETAIL
-                        </th>
-                      )}
-                      {planData.hasAnyNote && (
-                        <th className="py-1.5 px-2 text-left whitespace-nowrap border-r border-slate-200">
-                          POZNÁMKA
-                        </th>
-                      )}
-                      <th className="py-1.5 px-1.5 text-right whitespace-nowrap border-r border-slate-200">
-                        HMOTNOST
-                      </th>
+                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">TYČ</th>
+                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">VYK.</th>
+                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">POL.</th>
+                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">KS</th>
+                      <th className="py-1.5 px-2 text-center whitespace-nowrap border-r border-slate-200">MATERIÁL – DÉLKA (MM)</th>
+                      <th className="py-1.5 px-1.5 text-center whitespace-nowrap border-r border-slate-200">MAT.</th>
+                      {planData.hasAnyAngle && <th className="py-1.5 px-2 text-center whitespace-nowrap border-r border-slate-200">DETAIL</th>}
+                      {planData.hasAnyNote && <th className="py-1.5 px-2 text-left whitespace-nowrap border-r border-slate-200">POZNÁMKA</th>}
+                      <th className="py-1.5 px-1.5 text-right whitespace-nowrap border-r border-slate-200">HMOTNOST</th>
                       <th className="py-1.5 px-1.5 text-center whitespace-nowrap">OK</th>
                     </tr>
                   </thead>
                   <tbody>
                     {planData.flatRows.map((r, idx) => {
                       const prev = idx > 0 ? planData.flatRows[idx - 1] : null;
-                      const isNewMaterialGroup =
-                        prev && (prev.material !== r.material || prev.profile !== r.profile);
+                      const isNewMaterialGroup = prev && (prev.material !== r.material || prev.profile !== r.profile);
                       const mInfo = MATERIAL_MAP[r.material] || MATERIAL_MAP.S235JR;
                       const isChecked = Boolean(checkedRows[r.rowKey]);
 
                       return (
-                        <tr
-                          key={r.rowKey}
-                          className={`border-b border-slate-300 ${
-                            isNewMaterialGroup ? 'border-t-2 border-t-slate-700' : ''
-                          } ${isChecked ? 'text-slate-400 line-through' : 'text-slate-900'}`}
-                        >
-                          <td
-                            className="text-center font-extrabold whitespace-nowrap border-r border-slate-200"
-                            style={{ padding: adaptivePrintSizing.cellPad }}
-                          >
-                            {r.tyc}
-                          </td>
-                          <td
-                            className="text-center whitespace-nowrap border-r border-slate-200"
-                            style={{ padding: adaptivePrintSizing.cellPad }}
-                          >
-                            {r.vyk}
-                          </td>
-                          <td
-                            className="text-center font-bold whitespace-nowrap border-r border-slate-200"
-                            style={{ padding: adaptivePrintSizing.cellPad }}
-                          >
-                            {r.pol}
-                          </td>
-                          <td
-                            className="text-center font-extrabold whitespace-nowrap border-r border-slate-200"
-                            style={{ padding: adaptivePrintSizing.cellPad }}
-                          >
-                            {r.ks}
-                          </td>
-                          <td
-                            className="text-center whitespace-nowrap border-r border-slate-200"
-                            style={{ padding: adaptivePrintSizing.cellPad }}
-                          >
+                        <tr key={r.rowKey} className={`border-b border-slate-300 ${isNewMaterialGroup ? 'border-t-2 border-t-slate-700' : ''} ${isChecked ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                          <td className="text-center font-extrabold whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>{r.tyc}</td>
+                          <td className="text-center whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>{r.vyk}</td>
+                          <td className="text-center font-bold whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>{r.pol}</td>
+                          <td className="text-center font-extrabold whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>{r.ks}</td>
+                          <td className="text-center whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>
                             <span className="font-semibold">{r.profile}</span>
                             <span className="mx-1.5 text-slate-400">–</span>
                             <span className="font-black text-[1.06em]">{r.length}</span>
                           </td>
-                          <td
-                            className="text-center font-extrabold whitespace-nowrap border-r border-slate-200"
-                            style={{ padding: adaptivePrintSizing.cellPad }}
-                          >
-                            <span
-                              className="inline-block px-1 pb-0.5 border-b-[2.5px] leading-tight"
-                              style={{ borderBottomColor: mInfo.printUnderline }}
-                            >
+                          <td className="text-center font-extrabold whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>
+                            <span className="inline-block px-1 pb-0.5 border-b-[2.5px] leading-tight" style={{ borderBottomColor: mInfo.printUnderline }}>
                               {mInfo.shortLabel}
                             </span>
                           </td>
                           {planData.hasAnyAngle && (
-                            <td
-                              className="text-center whitespace-nowrap border-r border-slate-200"
-                              style={{ padding: adaptivePrintSizing.cellPad }}
-                            >
+                            <td className="text-center whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>
                               {r.angleNote ? (
                                 <div className="inline-flex items-center justify-center gap-1.5">
-                                  <span className="font-bold text-[0.92em] min-w-[34px] text-right">
-                                    {r.angleNote}
-                                  </span>
-                                  <AngleSvgPreview
-                                    angleNote={r.angleNote}
-                                    profile={r.profile}
-                                    profileOrient={r.profileOrient}
-                                  />
+                                  <span className="font-bold text-[0.92em] min-w-[34px] text-right">{r.angleNote}</span>
+                                  <AngleSvgPreview angleNote={r.angleNote} profile={r.profile} profileOrient={r.profileOrient} />
                                 </div>
                               ) : null}
                             </td>
                           )}
                           {planData.hasAnyNote && (
-                            <td
-                              className="text-left whitespace-nowrap border-r border-slate-200 text-slate-700"
-                              style={{ padding: adaptivePrintSizing.cellPad }}
-                            >
-                              {r.note}
-                            </td>
+                            <td className="text-left whitespace-nowrap border-r border-slate-200 text-slate-700" style={{ padding: adaptivePrintSizing.cellPad }}>{r.note}</td>
                           )}
-                          <td
-                            className="text-right font-semibold whitespace-nowrap border-r border-slate-200"
-                            style={{ padding: adaptivePrintSizing.cellPad }}
-                          >
-                            {formatNum(r.rowKg, 1)} kg
-                          </td>
-                          <td
-                            className="text-center whitespace-nowrap"
-                            style={{ padding: adaptivePrintSizing.cellPad }}
-                          >
+                          <td className="text-right font-semibold whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>{formatNum(r.rowKg, 1)} kg</td>
+                          <td className="text-center whitespace-nowrap" style={{ padding: adaptivePrintSizing.cellPad }}>
                             <input
                               type="checkbox"
                               checked={isChecked}
-                              onChange={() =>
-                                setCheckedRows((prevMap) => ({
-                                  ...prevMap,
-                                  [r.rowKey]: !prevMap[r.rowKey],
-                                }))
-                              }
+                              onChange={() => setCheckedRows((prevMap) => ({ ...prevMap, [r.rowKey]: !prevMap[r.rowKey] }))}
                               className="w-4 h-4 accent-slate-900 cursor-pointer align-middle"
                             />
                           </td>
@@ -2462,25 +2447,13 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                       );
                     })}
 
-                    {/* Součtový řádek přímo na konci těla tabulky */}
                     <tr className="border-t-[1.5px] border-slate-900 bg-slate-50 font-extrabold text-slate-900">
-                      <td colSpan={3} className="py-1.5 px-2 text-center whitespace-nowrap">
-                        CELKEM
-                      </td>
-                      <td className="py-1.5 px-1.5 text-center whitespace-nowrap">
-                        {planData.totalPieces}
-                      </td>
-                      <td
-                        colSpan={
-                          2 + (planData.hasAnyAngle ? 1 : 0) + (planData.hasAnyNote ? 1 : 0)
-                        }
-                        className="py-1.5 px-2 text-left font-semibold text-slate-600 whitespace-nowrap"
-                      >
+                      <td colSpan={3} className="py-1.5 px-2 text-center whitespace-nowrap">CELKEM</td>
+                      <td className="py-1.5 px-1.5 text-center whitespace-nowrap">{planData.totalPieces}</td>
+                      <td colSpan={2 + (planData.hasAnyAngle ? 1 : 0) + (planData.hasAnyNote ? 1 : 0)} className="py-1.5 px-2 text-left font-semibold text-slate-600 whitespace-nowrap">
                         Délky = vnější rozměr L max
                       </td>
-                      <td className="py-1.5 px-1.5 text-right whitespace-nowrap">
-                        {formatNum(planData.totalNetKg, 1)} kg
-                      </td>
+                      <td className="py-1.5 px-1.5 text-right whitespace-nowrap">{formatNum(planData.totalNetKg, 1)} kg</td>
                       <td />
                     </tr>
                   </tbody>
@@ -2489,18 +2462,11 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
             </div>
           )}
 
-          {/* SEKCE: EKONOMIKA */}
           {(reportTab === 'all' || reportTab === 'economy') && (
-            <div
-              className={`bg-white rounded-2xl print:rounded-none border border-slate-200 print:border-0 p-4 sm:p-6 print:p-0 shadow-xs print:shadow-none ${
-                reportTab === 'all' ? 'print-break-before' : ''
-              }`}
-            >
+            <div className={`bg-white rounded-2xl print:rounded-none border border-slate-200 print:border-0 p-4 sm:p-6 print:p-0 shadow-xs print:shadow-none ${reportTab === 'all' ? 'print-break-before' : ''}`}>
               <div className="flex items-baseline justify-between border-b-2 border-slate-900 pb-2 mb-4">
                 <div className="flex items-baseline gap-3">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                    Ekonomika zakázky
-                  </span>
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">Ekonomika zakázky</span>
                   <span className="text-lg font-black text-slate-900">{orderNumber}</span>
                 </div>
                 <span className="text-xs font-semibold text-slate-500">{todayStr}</span>
@@ -2509,38 +2475,24 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
                 <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
                   <div className="text-[10px] font-bold uppercase text-slate-500">Materiál</div>
-                  <div className="text-base font-black text-slate-900 mt-0.5">
-                    {formatMoney(planData.totalMaterialCost)}
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    {formatNum(planData.totalBuyKg, 1)} kg
-                  </div>
+                  <div className="text-base font-black text-slate-900 mt-0.5">{formatMoney(planData.totalMaterialCost)}</div>
+                  <div className="text-[11px] text-slate-500">{formatNum(planData.totalBuyKg, 1)} kg</div>
                 </div>
                 <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
                   <div className="text-[10px] font-bold uppercase text-slate-500">Řezání</div>
-                  <div className="text-base font-black text-slate-900 mt-0.5">
-                    {formatMoney(planData.totalCutCost)}
-                  </div>
+                  <div className="text-base font-black text-slate-900 mt-0.5">{formatMoney(planData.totalCutCost)}</div>
                   <div className="text-[11px] text-slate-500">{planData.totalCuts}× řez</div>
                 </div>
                 <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">
-                    Využití materiálu
-                  </div>
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Využití materiálu</div>
                   <div className="text-base font-black text-emerald-700 mt-0.5">
-                    {planData.totalBuyKg > 0
-                      ? `${formatNum((planData.totalNetKg / planData.totalBuyKg) * 100, 1)} %`
-                      : '0 %'}
+                    {planData.totalBuyKg > 0 ? `${formatNum((planData.totalNetKg / planData.totalBuyKg) * 100, 1)} %` : '0 %'}
                   </div>
-                  <div className="text-[11px] text-slate-500">
-                    Šrot: {formatNum(planData.totalScrapKg, 1)} kg
-                  </div>
+                  <div className="text-[11px] text-slate-500">Šrot: {formatNum(planData.totalScrapKg, 1)} kg</div>
                 </div>
                 <div className="rounded-xl bg-amber-50 border border-amber-200 p-3">
                   <div className="text-[10px] font-bold uppercase text-amber-800">Celkem odhad</div>
-                  <div className="text-base font-black text-amber-950 mt-0.5">
-                    {formatMoney(planData.grandTotalCost)}
-                  </div>
+                  <div className="text-base font-black text-amber-950 mt-0.5">{formatMoney(planData.grandTotalCost)}</div>
                   <div className="text-[11px] text-amber-800">bez DPH</div>
                 </div>
               </div>
@@ -2548,50 +2500,27 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
           )}
         </div>
 
-        {/* CNC EXPORT MODAL */}
         {isCncModalOpen && (
           <div className="no-print fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Calculator className="w-5 h-5 text-amber-500" />
-                  <h3 className="text-base font-extrabold text-slate-900">
-                    Export řezného plánu pro CNC
-                  </h3>
+                  <h3 className="text-base font-extrabold text-slate-900">Export řezného plánu pro CNC</h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsCncModalOpen(false)}
-                  className="text-slate-400 hover:text-slate-700"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <button type="button" onClick={() => setIsCncModalOpen(false)} className="text-slate-400 hover:text-slate-700"><X className="w-5 h-5" /></button>
               </div>
-              <p className="text-xs text-slate-600">
-                Vyberte formát souboru pro přenos na automatickou pilu nebo do dílenského PC:
-              </p>
+              <p className="text-xs text-slate-600">Vyberte formát souboru pro přenos na automatickou pilu nebo do dílenského PC:</p>
               <div className="grid grid-cols-1 gap-2">
-                <button
-                  type="button"
-                  onClick={() => exportCncFile('csv')}
-                  className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center justify-center gap-2"
-                >
+                <button type="button" onClick={() => exportCncFile('csv')} className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center justify-center gap-2">
                   <FileSpreadsheet className="w-4 h-4" />
                   Stáhnout CSV (Excel / pily Bomar, Pilous)
                 </button>
-                <button
-                  type="button"
-                  onClick={() => exportCncFile('txt')}
-                  className="h-10 px-4 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs inline-flex items-center justify-center gap-2"
-                >
+                <button type="button" onClick={() => exportCncFile('txt')} className="h-10 px-4 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs inline-flex items-center justify-center gap-2">
                   <FileText className="w-4 h-4" />
                   Stáhnout TXT (přehledový seznam řezů)
                 </button>
-                <button
-                  type="button"
-                  onClick={() => exportCncFile('json')}
-                  className="h-10 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold text-xs inline-flex items-center justify-center gap-2"
-                >
+                <button type="button" onClick={() => exportCncFile('json')} className="h-10 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold text-xs inline-flex items-center justify-center gap-2">
                   <Cpu className="w-4 h-4" />
                   Stáhnout JSON (datová integrace)
                 </button>
@@ -2608,10 +2537,10 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
   // ==========================================================================
 
   const hasStockRemnants = planData.totalRemnantPieces > 0;
+  const hasAnyGroups = planData.groups.length > 0;
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 pb-12">
-      {/* Plovoucí potvrzení dole na obrazovce (vždy viditelné i po odscrollování) */}
       {toastMsg && (
         <div className="no-print fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-24px)] max-w-lg">
           <div className="rounded-xl bg-emerald-700 text-white shadow-lg border border-emerald-500/40 px-4 py-2.5 text-xs font-bold flex items-center justify-between gap-2">
@@ -2619,50 +2548,18 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
               <Check className="w-4 h-4 shrink-0" />
               <span className="truncate">{toastMsg}</span>
             </span>
-            <button
-              type="button"
-              onClick={() => setToastMsg('')}
-              className="text-emerald-200 hover:text-white shrink-0"
-            >
+            <button type="button" onClick={() => setToastMsg('')} className="text-emerald-200 hover:text-white shrink-0">
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
       )}
 
-      {/* Skryté inputy pro nahrávání souborů */}
-      <input
-        ref={photoInputRef}
-        type="file"
-        accept="image/*"
-        multiple
-        onChange={handlePhotoUpload}
-        className="hidden"
-      />
-      <input
-        ref={pdfInputRef}
-        type="file"
-        accept=".pdf,application/pdf"
-        multiple
-        onChange={handlePdfUpload}
-        className="hidden"
-      />
-      <input
-        ref={excelInputRef}
-        type="file"
-        accept=".xlsx,.xls,.ods,.csv"
-        onChange={handleExcelUpload}
-        className="hidden"
-      />
-      <input
-        ref={dxfInputRef}
-        type="file"
-        accept=".dxf"
-        onChange={handleDxfUpload}
-        className="hidden"
-      />
+      <input ref={photoInputRef} type="file" accept="image/*" multiple onChange={handlePhotoUpload} className="hidden" />
+      <input ref={pdfInputRef} type="file" accept=".pdf,application/pdf" multiple onChange={handlePdfUpload} className="hidden" />
+      <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.ods,.csv" onChange={handleExcelUpload} className="hidden" />
+      <input ref={dxfInputRef} type="file" accept=".dxf" onChange={handleDxfUpload} className="hidden" />
 
-      {/* Datalist profilů pro rychlé našeptávání */}
       <datalist id="rikvan-profiles-list">
         {Object.keys(STEEL_PROFILES).map((p) => (
           <option key={p} value={p} />
@@ -2676,30 +2573,13 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-11 h-11 rounded-xl bg-slate-900 flex items-center justify-center shrink-0 shadow-xs">
                 <svg viewBox="0 0 36 36" className="w-7 h-7">
-                  <path
-                    d="M9 8h18M9 28h18M18 8v20"
-                    stroke="#ffffff"
-                    strokeWidth="2.8"
-                    strokeLinecap="round"
-                  />
-                  <line
-                    x1="10"
-                    y1="22"
-                    x2="26"
-                    y2="14"
-                    stroke="#f97316"
-                    strokeWidth="2.4"
-                    strokeLinecap="round"
-                  />
+                  <path d="M9 8h18M9 28h18M18 8v20" stroke="#ffffff" strokeWidth="2.8" strokeLinecap="round" />
+                  <line x1="10" y1="22" x2="26" y2="14" stroke="#f97316" strokeWidth="2.4" strokeLinecap="round" />
                 </svg>
               </div>
               <div className="min-w-0">
-                <h1 className="text-lg sm:text-xl font-black text-slate-950 truncate">
-                  RIKVAN Řezný Plán
-                </h1>
-                <p className="text-xs text-slate-500 truncate">
-                  Import PDF / Excel / AutoCAD (DXF), sumárum a úsporný tisk A4
-                </p>
+                <h1 className="text-lg sm:text-xl font-black text-slate-950 truncate">RIKVAN Řezný Plán</h1>
+                <p className="text-xs text-slate-500 truncate">Import PDF / Excel / AutoCAD (DXF), sumárum a propojení se Skladem</p>
               </div>
             </div>
 
@@ -2709,50 +2589,25 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
               onClick={() => handleDownloadOrSharePdf('share')}
               className="h-9 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition"
             >
-              {isPdfGenerating ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Share2 className="w-3.5 h-3.5" />
-              )}
+              {isPdfGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-3.5 h-3.5" />}
               Sdílet
             </button>
           </div>
 
-          {/* 4 tlačítka importu */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <button
-              type="button"
-              disabled={isLoadingAi}
-              onClick={() => photoInputRef.current?.click()}
-              className="h-11 px-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
-            >
+            <button type="button" disabled={isLoadingAi} onClick={() => photoInputRef.current?.click()} className="h-11 px-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition">
               <Camera className="w-4 h-4 shrink-0" />
               <span>Z fotek (i více)</span>
             </button>
-            <button
-              type="button"
-              disabled={isLoadingAi}
-              onClick={() => pdfInputRef.current?.click()}
-              className="h-11 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
-            >
+            <button type="button" disabled={isLoadingAi} onClick={() => pdfInputRef.current?.click()} className="h-11 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition">
               <FileText className="w-4 h-4 shrink-0" />
               <span>Z PDF</span>
             </button>
-            <button
-              type="button"
-              disabled={isLoadingAi}
-              onClick={() => excelInputRef.current?.click()}
-              className="h-11 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
-            >
+            <button type="button" disabled={isLoadingAi} onClick={() => excelInputRef.current?.click()} className="h-11 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition">
               <FileSpreadsheet className="w-4 h-4 shrink-0" />
               <span>Z Excelu</span>
             </button>
-            <button
-              type="button"
-              disabled={isLoadingAi}
-              onClick={() => dxfInputRef.current?.click()}
-              className="h-11 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
-            >
+            <button type="button" disabled={isLoadingAi} onClick={() => dxfInputRef.current?.click()} className="h-11 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition">
               <Compass className="w-4 h-4 shrink-0 text-amber-400" />
               <span>AutoCAD (DXF)</span>
             </button>
@@ -2760,17 +2615,10 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs text-slate-600">
             <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={appendImport}
-                onChange={(e) => setAppendImport(e.target.checked)}
-                className="w-4 h-4 rounded accent-indigo-600"
-              />
+              <input type="checkbox" checked={appendImport} onChange={(e) => setAppendImport(e.target.checked)} className="w-4 h-4 rounded accent-indigo-600" />
               <span>Připojovat další fotky / listy k seznamu (nemazat stávající)</span>
             </label>
-            <span className="text-[11px] text-slate-400">
-              V galerii lze vybrat i 6+ fotek najednou
-            </span>
+            <span className="text-[11px] text-slate-400">V galerii lze vybrat i 6+ fotek najednou</span>
           </div>
 
           {isLoadingAi && (
@@ -2786,13 +2634,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{errorMsg}</span>
               </div>
-              <button
-                type="button"
-                onClick={() => setErrorMsg('')}
-                className="text-rose-500 hover:text-rose-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <button type="button" onClick={() => setErrorMsg('')} className="text-rose-500 hover:text-rose-800"><X className="w-4 h-4" /></button>
             </div>
           )}
         </div>
@@ -2818,7 +2660,6 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            {/* Parametry pily a skladu */}
             <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-slate-600">
@@ -2837,19 +2678,10 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                   { label: 'SKLAD OD', val: stockMin, set: setStockMin },
                 ].map((f) => (
                   <div key={f.label}>
-                    <label className="block text-[10px] font-extrabold uppercase text-slate-500 mb-1">
-                      {f.label}
-                    </label>
+                    <label className="block text-[10px] font-extrabold uppercase text-slate-500 mb-1">{f.label}</label>
                     <div className="relative">
-                      <input
-                        type="number"
-                        value={f.val}
-                        onChange={(e) => f.set(e.target.value)}
-                        className="w-full h-9 pl-2.5 pr-8 rounded-xl bg-white border border-slate-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      />
-                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-semibold">
-                        mm
-                      </span>
+                      <input type="number" value={f.val} onChange={(e) => f.set(e.target.value)} className="w-full h-9 pl-2.5 pr-8 rounded-xl bg-white border border-slate-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-semibold">mm</span>
                     </div>
                   </div>
                 ))}
@@ -2857,27 +2689,16 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-xs text-slate-700">
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={enforceClamp}
-                    onChange={(e) => setEnforceClamp(e.target.checked)}
-                    className="w-4 h-4 rounded accent-indigo-600"
-                  />
+                  <input type="checkbox" checked={enforceClamp} onChange={(e) => setEnforceClamp(e.target.checked)} className="w-4 h-4 rounded accent-indigo-600" />
                   <span>Hlídat svěrák v plánu</span>
                 </label>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={addReserve}
-                    onChange={(e) => setAddReserve(e.target.checked)}
-                    className="w-4 h-4 rounded accent-indigo-600"
-                  />
+                  <input type="checkbox" checked={addReserve} onChange={(e) => setAddReserve(e.target.checked)} className="w-4 h-4 rounded accent-indigo-600" />
                   <span>Přidat rezervu (+1 nejdelší kus)</span>
                 </label>
               </div>
             </div>
 
-            {/* Ceník materiálu a řezání */}
             <div className="rounded-2xl bg-amber-50/70 border border-amber-300/80 p-3.5 space-y-3 flex flex-col justify-between">
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
@@ -2885,9 +2706,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                     <Coins className="w-3.5 h-3.5 text-amber-600" />
                     Ceník materiálu a řezání
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-amber-200/70 text-[10px] font-bold text-amber-900">
-                    Kč / kg • Kč / řez
-                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-amber-200/70 text-[10px] font-bold text-amber-900">Kč / kg • Kč / řez</span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
@@ -2898,19 +2717,10 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                     { label: '1 ŘEZ', val: priceCut, set: setPriceCut, unit: 'Kč' },
                   ].map((f) => (
                     <div key={f.label}>
-                      <label className="block text-[10px] font-extrabold uppercase text-amber-900/80 mb-1">
-                        {f.label}
-                      </label>
+                      <label className="block text-[10px] font-extrabold uppercase text-amber-900/80 mb-1">{f.label}</label>
                       <div className="relative">
-                        <input
-                          type="number"
-                          value={f.val}
-                          onChange={(e) => f.set(e.target.value)}
-                          className="w-full h-9 pl-2.5 pr-12 rounded-xl bg-white border border-amber-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400"
-                        />
-                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-amber-700 font-bold">
-                          {f.unit}
-                        </span>
+                        <input type="number" value={f.val} onChange={(e) => f.set(e.target.value)} className="w-full h-9 pl-2.5 pr-12 rounded-xl bg-white border border-amber-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400" />
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-amber-700 font-bold">{f.unit}</span>
                       </div>
                     </div>
                   ))}
@@ -2918,12 +2728,8 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
               </div>
 
               <div className="flex items-baseline justify-between pt-2 border-t border-amber-200/90">
-                <span className="text-xs font-bold text-amber-950">
-                  Odhad celkové ceny zakázky:
-                </span>
-                <span className="text-base font-black text-slate-950">
-                  {formatMoney(planData.grandTotalCost)}
-                </span>
+                <span className="text-xs font-bold text-amber-950">Odhad celkové ceny zakázky:</span>
+                <span className="text-base font-black text-slate-950">{formatMoney(planData.grandTotalCost)}</span>
               </div>
             </div>
           </div>
@@ -2934,24 +2740,14 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Package className="w-4 h-4 text-indigo-600" />
-              <h2 className="text-sm font-extrabold text-slate-900">
-                Požadované kusy ({items.length})
-              </h2>
+              <h2 className="text-sm font-extrabold text-slate-900">Požadované kusy ({items.length})</h2>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={addItem}
-                className="h-9 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
-              >
+              <button type="button" onClick={addItem} className="h-9 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition">
                 <Plus className="w-4 h-4" />
                 Přidat kus
               </button>
-              <button
-                type="button"
-                onClick={clearItems}
-                className="h-9 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 transition"
-              >
+              <button type="button" onClick={clearItems} className="h-9 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 transition">
                 <RotateCcw className="w-3.5 h-3.5" />
                 Vymazat
               </button>
@@ -2960,8 +2756,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
 
           {items.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
-              Seznam je prázdný. Nahrajte výkres/Excel nahoře nebo klikněte na{' '}
-              <strong>+ Přidat kus</strong>.
+              Seznam je prázdný. Nahrajte výkres/Excel nahoře nebo klikněte na <strong>+ Přidat kus</strong>.
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -2971,104 +2766,46 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                 const activeOrient = resolveProfileOrient(item.profile, item.profileOrient);
 
                 return (
-                  <div
-                    key={item.id}
-                    className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3 space-y-2.5"
-                  >
-                    {/* Řádek 1: Délka, Počet, Profil */}
+                  <div key={item.id} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3 space-y-2.5">
                     <div className="grid grid-cols-12 gap-2">
                       <div className="col-span-4 sm:col-span-3">
-                        <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">
-                          #{idx + 1} Délka
-                        </label>
-                        <input
-                          type="number"
-                          value={item.length}
-                          onChange={(e) => updateItem(item.id, 'length', e.target.value)}
-                          className="w-full h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-sm font-black text-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        />
+                        <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">#{idx + 1} Délka</label>
+                        <input type="number" value={item.length} onChange={(e) => updateItem(item.id, 'length', e.target.value)} className="w-full h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-sm font-black text-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                       </div>
                       <div className="col-span-3 sm:col-span-2">
-                        <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">
-                          Počet
-                        </label>
-                        <input
-                          type="number"
-                          min="1"
-                          value={item.qty}
-                          onChange={(e) => updateItem(item.id, 'qty', e.target.value)}
-                          className="w-full h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-sm font-extrabold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        />
+                        <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">Počet</label>
+                        <input type="number" min="1" value={item.qty} onChange={(e) => updateItem(item.id, 'qty', e.target.value)} className="w-full h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-sm font-extrabold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                       </div>
                       <div className="col-span-5 sm:col-span-7">
-                        <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">
-                          Profil
-                        </label>
-                        <input
-                          type="text"
-                          list="rikvan-profiles-list"
-                          value={item.profile}
-                          onChange={(e) => updateItem(item.id, 'profile', e.target.value)}
-                          placeholder="např. IPE 140, Tr. Ø 60,3 x 4"
-                          className="w-full h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        />
+                        <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">Profil</label>
+                        <input type="text" list="rikvan-profiles-list" value={item.profile} onChange={(e) => updateItem(item.id, 'profile', e.target.value)} placeholder="např. IPE 140, Tr. Ø 60,3 x 4" className="w-full h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                       </div>
                     </div>
 
-                    {/* Řádek 2: Materiál + smazání */}
                     <div className="flex items-end gap-2">
                       <div className="flex-1">
-                        <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">
-                          Druh materiálu
-                        </label>
-                        <select
-                          value={item.material}
-                          onChange={(e) => updateItem(item.id, 'material', e.target.value)}
-                          className="w-full h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        >
+                        <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">Druh materiálu</label>
+                        <select value={item.material} onChange={(e) => updateItem(item.id, 'material', e.target.value)} className="w-full h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500">
                           {MATERIALS.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.label}
-                            </option>
+                            <option key={m.id} value={m.id}>{m.label}</option>
                           ))}
                         </select>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => removeItem(item.id)}
-                        title="Odebrat položku"
-                        className="h-9 w-9 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-400 hover:text-rose-600 flex items-center justify-center shrink-0 transition"
-                      >
+                      <button type="button" onClick={() => removeItem(item.id)} title="Odebrat položku" className="h-9 w-9 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-400 hover:text-rose-600 flex items-center justify-center shrink-0 transition">
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
 
-                    {/* Řádek 3: Výkres, Pozice, Štítek jakosti */}
                     <div className="grid grid-cols-12 gap-2 items-center">
-                      <input
-                        type="text"
-                        value={item.drawing}
-                        onChange={(e) => updateItem(item.id, 'drawing', e.target.value)}
-                        placeholder="Výkres"
-                        className="col-span-4 h-8 px-2.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-800"
-                      />
-                      <input
-                        type="text"
-                        value={item.position}
-                        onChange={(e) => updateItem(item.id, 'position', e.target.value)}
-                        placeholder="Poz."
-                        className="col-span-4 h-8 px-2.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-center text-slate-800"
-                      />
+                      <input type="text" value={item.drawing} onChange={(e) => updateItem(item.id, 'drawing', e.target.value)} placeholder="Výkres" className="col-span-4 h-8 px-2.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-800" />
+                      <input type="text" value={item.position} onChange={(e) => updateItem(item.id, 'position', e.target.value)} placeholder="Poz." className="col-span-4 h-8 px-2.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-center text-slate-800" />
                       <div className="col-span-4">
-                        <span
-                          className={`w-full h-8 px-2 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center truncate ${matInfo.badgeClass}`}
-                        >
+                        <span className={`w-full h-8 px-2 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center truncate ${matInfo.badgeClass}`}>
                           {matInfo.shortLabel}
                         </span>
                       </div>
                     </div>
 
-                    {/* Řádek 4: Rychlé znaky úhlů + pole úhlu a poznámky */}
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center gap-1">
                         {['°', '/', '\\', '//', '\\\\', '/\\', '\\/', 'Ø Díra'].map((tok) => (
@@ -3077,9 +2814,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                             type="button"
                             onClick={() => appendAngleToken(item.id, tok)}
                             className={`h-7 px-2 rounded-lg text-[11px] font-bold border transition ${
-                              tok === 'Ø Díra'
-                                ? 'bg-sky-50 border-sky-200 text-sky-700 hover:bg-sky-100'
-                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                              tok === 'Ø Díra' ? 'bg-sky-50 border-sky-200 text-sky-700 hover:bg-sky-100' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
                             }`}
                           >
                             {tok}
@@ -3087,39 +2822,17 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                         ))}
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                        <input
-                          type="text"
-                          value={item.angleNote}
-                          onChange={(e) => updateItem(item.id, 'angleNote', e.target.value)}
-                          placeholder="Úhel (např. 45° // 45°)"
-                          className="h-8 px-2.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-900"
-                        />
-                        <input
-                          type="text"
-                          value={item.note}
-                          onChange={(e) => updateItem(item.id, 'note', e.target.value)}
-                          placeholder="Poznámka (např. Zabrousit, EN10216-5)"
-                          className="h-8 px-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-800"
-                        />
+                        <input type="text" value={item.angleNote} onChange={(e) => updateItem(item.id, 'angleNote', e.target.value)} placeholder="Úhel (např. 45° // 45°)" className="h-8 px-2.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-900" />
+                        <input type="text" value={item.note} onChange={(e) => updateItem(item.id, 'note', e.target.value)} placeholder="Poznámka (např. Zabrousit, EN10216-5)" className="h-8 px-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-800" />
                       </div>
                     </div>
 
-                    {/* Řádek 5: Náhled půdorysu + poloha profilu dle ČSN EN ISO 128 */}
                     {item.angleNote && (
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
                         <div className="flex items-center gap-2">
-                          <span className="text-[10px] font-bold uppercase text-slate-400">
-                            Náhled (půdorys):
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[11px]">
-                            {item.angleNote}
-                          </span>
-                          <AngleSvgPreview
-                            angleNote={item.angleNote}
-                            profile={item.profile}
-                            profileOrient={activeOrient}
-                            large
-                          />
+                          <span className="text-[10px] font-bold uppercase text-slate-400">Náhled (půdorys):</span>
+                          <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[11px]">{item.angleNote}</span>
+                          <AngleSvgPreview angleNote={item.angleNote} profile={item.profile} profileOrient={activeOrient} large />
                         </div>
 
                         {orientOptions.length > 1 ? (
@@ -3130,9 +2843,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                                 type="button"
                                 onClick={() => updateItem(item.id, 'profileOrient', ori.id)}
                                 className={`h-6 px-2 rounded-md text-[11px] font-bold transition ${
-                                  activeOrient === ori.id
-                                    ? 'bg-white text-slate-900 shadow-xs'
-                                    : 'text-slate-600 hover:text-slate-900'
+                                  activeOrient === ori.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                                 }`}
                               >
                                 {ori.label}
@@ -3153,28 +2864,18 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
           )}
         </div>
 
-        {/* 4. SOUHRNNÝ PRUH V JEMNÝCH ODSTÍNECH ŠEDÉ */}
+        {/* 4. SOUHRNNÝ PRUH */}
         <div className="rounded-2xl bg-slate-200/70 border border-slate-300/80 p-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5">
-            <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
-              K nákupu
-            </div>
-            <div className="text-sm sm:text-base font-black text-slate-900 mt-0.5">
-              {planData.totalBars} tyčí • {formatNum(planData.totalBuyKg, 1)} kg
-            </div>
+            <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">K nákupu</div>
+            <div className="text-sm sm:text-base font-black text-slate-900 mt-0.5">{planData.totalBars} tyčí • {formatNum(planData.totalBuyKg, 1)} kg</div>
           </div>
           <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5">
-            <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
-              Čistá váha
-            </div>
-            <div className="text-sm sm:text-base font-black text-emerald-700 mt-0.5">
-              {formatNum(planData.totalNetKg, 1)} kg
-            </div>
+            <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">Čistá váha</div>
+            <div className="text-sm sm:text-base font-black text-emerald-700 mt-0.5">{formatNum(planData.totalNetKg, 1)} kg</div>
           </div>
           <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5">
-            <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
-              Sklad / Šrot
-            </div>
+            <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">Sklad / Šrot</div>
             <div className="text-sm sm:text-base font-black mt-0.5">
               <span className="text-emerald-700">{formatNum(planData.totalStockKg, 1)}</span>
               <span className="text-slate-400 mx-1">/</span>
@@ -3182,16 +2883,12 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
             </div>
           </div>
           <div className="rounded-xl bg-white border border-slate-200 px-3.5 py-2.5">
-            <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
-              Počet řezů
-            </div>
-            <div className="text-sm sm:text-base font-black text-amber-700 mt-0.5">
-              {planData.totalCuts}× ({formatMoney(planData.totalCutCost)})
-            </div>
+            <div className="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">Počet řezů</div>
+            <div className="text-sm sm:text-base font-black text-amber-700 mt-0.5">{planData.totalCuts}× ({formatMoney(planData.totalCutCost)})</div>
           </div>
         </div>
 
-        {/* 5. SUMÁRUM PRO NÁKUP (OBJEDNÁVKA TYČÍ) */}
+        {/* 5. SUMÁRUM PRO NÁKUP */}
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
@@ -3199,38 +2896,23 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                 <ShoppingCart className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-sm font-extrabold text-slate-900">
-                  Sumárum pro nákup (Objednávka tyčí)
-                </h2>
-                <p className="text-[11px] text-slate-500">
-                  Změna délky 6 / 12 / 15 m níže se ihned promítne sem
-                </p>
+                <h2 className="text-sm font-extrabold text-slate-900">Sumárum pro nákup (Objednávka tyčí)</h2>
+                <p className="text-[11px] text-slate-500">Změna délky 6 / 12 / 15 m níže se ihned promítne sem</p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={copyOrderSummary}
-                className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
-              >
+              <button type="button" onClick={copyOrderSummary} className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition">
                 {copiedOrder ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedOrder ? 'Zkopírováno' : 'Kopírovat'}
               </button>
-              <button
-                type="button"
-                onClick={exportOrderCsv}
-                className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 transition"
-              >
+              <button type="button" onClick={exportOrderCsv} className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 transition">
                 <Download className="w-3.5 h-3.5" />
                 Excel CSV
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setReportTab('workshop');
-                  setViewMode('report');
-                }}
+                onClick={() => { setReportTab('workshop'); setViewMode('report'); }}
                 className="h-9 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
               >
                 <Printer className="w-3.5 h-3.5" />
@@ -3257,16 +2939,12 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                       <td className="py-2.5 px-2">
                         <div className="font-extrabold text-slate-900">{g.profile}</div>
                         <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                          <span
-                            className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${mInfo.badgeClass}`}
-                          >
+                          <span className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${mInfo.badgeClass}`}>
                             {mInfo.shortLabel}
                           </span>
                           <span className="text-[10px] text-slate-400">
                             Tyč {g.selectedBarLen / 1000} m{' '}
-                            {g.getsExtra
-                              ? `(+${extra} mm přídavek)`
-                              : `(přesná délka ${g.selectedBarLen} mm)`}
+                            {g.getsExtra ? `(+${extra} mm přídavek)` : `(přesná délka ${g.selectedBarLen} mm)`}
                           </span>
                         </div>
                       </td>
@@ -3275,12 +2953,8 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                           {g.bars.length} ks × {g.selectedBarLen / 1000} m
                         </span>
                       </td>
-                      <td className="py-2.5 px-2 text-right font-semibold text-slate-700">
-                        {formatNum(g.buyMeters, 1)} m
-                      </td>
-                      <td className="py-2.5 px-2 text-right font-extrabold text-slate-900">
-                        {formatNum(g.buyKg, 1)} kg
-                      </td>
+                      <td className="py-2.5 px-2 text-right font-semibold text-slate-700">{formatNum(g.buyMeters, 1)} m</td>
+                      <td className="py-2.5 px-2 text-right font-extrabold text-slate-900">{formatNum(g.buyKg, 1)} kg</td>
                     </tr>
                   );
                 })}
@@ -3297,71 +2971,52 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
           </div>
         </div>
 
-        {/* 6. VÝSLEDKY ŘEZNÉHO PLÁNU + EXPORT ZBYTKŮ PRO SKLAD PILA */}
+        {/* 6. VÝSLEDKY ŘEZNÉHO PLÁNU + PŘÍMÁ SYNCHRONIZACE ÚBYTKŮ A ZBYTKŮ DO SKLADU */}
         <div className="space-y-3">
-          {/* Panel pro export skladových zbytků do JSON (Sklad pila) */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3.5 sm:p-4 space-y-2.5">
+          <div className="bg-white rounded-2xl border-2 border-emerald-600/40 shadow-xs p-3.5 sm:p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                    hasStockRemnants
-                      ? 'bg-emerald-50 border border-emerald-200 text-emerald-700'
-                      : 'bg-slate-100 border border-slate-200 text-slate-400'
-                  }`}
-                >
-                  <Package className="w-4 h-4" />
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                  <CloudUpload className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-sm font-extrabold text-slate-900">
-                    Řezný plán a skladové zbytky
+                    Řezný plán a přenos změn na Sklad (Disk Google)
                   </h2>
-                  <p className="text-[11px] text-slate-500">
-                    {hasStockRemnants ? (
-                      <>
-                        Nalezeno{' '}
-                        <strong className="text-emerald-700">
-                          {planData.stockRemnants.length}{' '}
-                          {planData.stockRemnants.length === 1
-                            ? 'položka'
-                            : planData.stockRemnants.length >= 2 &&
-                              planData.stockRemnants.length <= 4
-                            ? 'položky'
-                            : 'položek'}
-                        </strong>{' '}
-                        ({planData.totalRemnantPieces} ks, min. {stockMin} mm) pro import do{' '}
-                        <strong>Sklad pila</strong>
-                      </>
-                    ) : (
-                      `Žádné skladové zbytky k exportu (limit skladu je ${stockMin} mm)`
-                    )}
+                  <p className="text-[11px] text-slate-600">
+                    Spotřeba: <strong>{planData.totalBars} ks tyčí</strong> · Použitelné zbytky (od {stockMin} mm):{' '}
+                    <strong className="text-emerald-700">{planData.totalRemnantPieces} ks</strong>
                   </p>
                 </div>
               </div>
 
-              <button
-                type="button"
-                disabled={!hasStockRemnants}
-                onClick={handleExportStockRemnants}
-                title={
-                  hasStockRemnants
-                    ? 'Stáhnout JSON soubor se skladovými zbytky pro aplikaci Sklad pila'
-                    : 'Aktuální řezný plán neobsahuje žádný skladový zbytek'
-                }
-                className={`h-9 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition shrink-0 ${
-                  hasStockRemnants
-                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer'
-                    : 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed'
-                }`}
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Exportovat zbytky pro sklad</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!hasAnyGroups}
+                  onClick={openStockSyncModal}
+                  className={`h-10 px-4 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 transition shrink-0 ${
+                    hasAnyGroups
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer'
+                      : 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed'
+                  }`}
+                >
+                  <CloudUpload className="w-4 h-4" />
+                  <span>Odeslat úbytky a zbytky na Sklad</span>
+                </button>
+
                 {hasStockRemnants && (
-                  <span className="ml-0.5 px-1.5 py-0.5 rounded-md bg-emerald-700/80 text-[10px] font-extrabold">
-                    {planData.totalRemnantPieces} ks
-                  </span>
+                  <button
+                    type="button"
+                    onClick={handleExportStockRemnants}
+                    title="Záložní stažení JSON souboru se zbytky"
+                    className="h-10 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 transition"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>JSON ({planData.totalRemnantPieces} ks)</span>
+                  </button>
                 )}
-              </button>
+              </div>
             </div>
 
             {stockExportNotice && (
@@ -3370,11 +3025,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                   <Check className="w-4 h-4 shrink-0 text-emerald-600" />
                   <span className="break-all">{stockExportNotice}</span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setStockExportNotice('')}
-                  className="text-emerald-600 hover:text-emerald-900 shrink-0"
-                >
+                <button type="button" onClick={() => setStockExportNotice('')} className="text-emerald-600 hover:text-emerald-900 shrink-0">
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -3384,38 +3035,27 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
           {planData.groups.map((g) => {
             const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
             return (
-              <div
-                key={g.key}
-                className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3"
-              >
+              <div key={g.key} className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
                   <div className="flex flex-wrap items-center gap-2">
                     <Layers className="w-4 h-4 text-slate-400" />
                     <span className="font-black text-slate-900 text-sm">{g.profile}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${mInfo.badgeClass}`}
-                    >
+                    <span className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${mInfo.badgeClass}`}>
                       {mInfo.shortLabel}
                     </span>
                     <span className="text-xs text-slate-500">
-                      {formatNum(g.kgPerM, 2)} kg/m • {g.bars.length} tyčí ({formatNum(g.buyKg, 1)}{' '}
-                      kg)
+                      {formatNum(g.kgPerM, 2)} kg/m • {g.bars.length} tyčí ({formatNum(g.buyKg, 1)} kg)
                     </span>
                   </div>
 
-                  {/* Přepínač délky tyče 6 / 12 / 15 m */}
                   <div className="inline-flex bg-slate-100 border border-slate-200 p-0.5 rounded-xl">
                     {[6000, 12000, 15000].map((lenOpt) => (
                       <button
                         key={lenOpt}
                         type="button"
-                        onClick={() =>
-                          setGroupBarLengths((prev) => ({ ...prev, [g.key]: lenOpt }))
-                        }
+                        onClick={() => setGroupBarLengths((prev) => ({ ...prev, [g.key]: lenOpt }))}
                         className={`h-7 px-2.5 rounded-lg text-xs font-bold transition ${
-                          g.selectedBarLen === lenOpt
-                            ? 'bg-indigo-600 text-white shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
+                          g.selectedBarLen === lenOpt ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
                         {lenOpt / 1000} m
@@ -3428,28 +3068,15 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                   {g.bars.map((bar) => (
                     <div key={bar.index} className="space-y-1">
                       <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-                        <span className="font-extrabold text-slate-800">
-                          Tyč #{bar.index} ({bar.actualLength} mm)
-                        </span>
-                        <span
-                          className={`font-bold ${
-                            bar.isStock ? 'text-emerald-700' : 'text-rose-600'
-                          }`}
-                        >
-                          {bar.isStock
-                            ? `Sklad: ${bar.leftover} mm`
-                            : `Odpad: ${bar.leftover} mm`}
+                        <span className="font-extrabold text-slate-800">Tyč #{bar.index} ({bar.actualLength} mm)</span>
+                        <span className={`font-bold ${bar.isStock ? 'text-emerald-700' : 'text-rose-600'}`}>
+                          {bar.isStock ? `Sklad: ${bar.leftover} mm` : `Odpad: ${bar.leftover} mm`}
                         </span>
                       </div>
 
-                      {/* Grafická lišta řezů */}
                       <div className="w-full h-7 rounded-lg bg-slate-200 overflow-hidden flex border border-slate-300">
                         {toNum(trim, 0) > 0 && (
-                          <div
-                            style={{ width: `${(toNum(trim, 0) / bar.actualLength) * 100}%` }}
-                            className="bg-amber-400 h-full shrink-0"
-                            title={`Ořez čela ${trim} mm`}
-                          />
+                          <div style={{ width: `${(toNum(trim, 0) / bar.actualLength) * 100}%` }} className="bg-amber-400 h-full shrink-0" title={`Ořez čela ${trim} mm`} />
                         )}
                         {bar.cuts.map((c, idx) => {
                           const pct = Math.min(100, (c.length / bar.actualLength) * 100);
@@ -3468,9 +3095,7 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                           <div
                             style={{ width: `${(bar.leftover / bar.actualLength) * 100}%` }}
                             className={`h-full flex items-center justify-center text-[10px] font-bold overflow-hidden ${
-                              bar.isStock
-                                ? 'bg-emerald-200 text-emerald-900'
-                                : 'bg-rose-200 text-rose-800'
+                              bar.isStock ? 'bg-emerald-200 text-emerald-900' : 'bg-rose-200 text-rose-800'
                             }`}
                           >
                             {bar.leftover / bar.actualLength > 0.08 ? bar.leftover : ''}
@@ -3479,12 +3104,8 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
-                        <span>
-                          Kusy: {bar.cuts.map((c) => `${c.length} mm`).join(' + ')}
-                        </span>
-                        <span>
-                          Ořez čela: {trim} mm • Prořez: {kerf} mm ({bar.cutCount} řezů)
-                        </span>
+                        <span>Kusy: {bar.cuts.map((c) => `${c.length} mm`).join(' + ')}</span>
+                        <span>Ořez čela: {trim} mm • Prořez: {kerf} mm ({bar.cutCount} řezů)</span>
                       </div>
                     </div>
                   ))}
@@ -3494,6 +3115,119 @@ Pokud je více řádků se stejným profilem, uveď všechny. Ignoruj řádky be
           })}
         </div>
       </div>
+
+      {/* MODÁLNÍ OKNO PRO POTVRZENÍ ODESLÁNÍ ÚBYTKŮ A ZBYTKŮ NA SKLAD */}
+      {isStockSyncModalOpen && (
+        <div className="no-print fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3">
+          <div className="bg-white border border-slate-300 rounded-2xl max-w-lg w-full overflow-hidden shadow-xl">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50">
+              <div className="flex items-center gap-2">
+                <CloudUpload className="w-5 h-5 text-emerald-600" />
+                <h3 className="text-base font-extrabold text-slate-950">Odeslat úbytky a zbytky na Sklad</h3>
+              </div>
+              <button type="button" onClick={() => setIsStockSyncModalOpen(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2 text-xs">
+                <div className="font-bold text-slate-900">Zakázka: {orderNumber || 'ZAK-2026'}</div>
+
+                <label className="flex items-start gap-2.5 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={deductConsumedBars}
+                    onChange={(e) => setDeductConsumedBars(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-emerald-600"
+                  />
+                  <div>
+                    <div className="font-bold text-slate-900">
+                      1. Odečíst ze Skladu spotřebované tyče ({planData.totalBars} ks)
+                    </div>
+                    <div className="text-slate-600">
+                      {planData.groups
+                        .map((g) => `${g.bars.length}× ${g.profile} (${g.selectedBarLen} mm)`)
+                        .join(', ')}
+                    </div>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={addLeftoverRemnants}
+                    onChange={(e) => setAddLeftoverRemnants(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-emerald-600"
+                  />
+                  <div>
+                    <div className="font-bold text-emerald-800">
+                      2. Přičíst na Sklad použitelné zbytky ({planData.totalRemnantPieces} ks)
+                    </div>
+                    <div className="text-slate-600">
+                      {planData.stockRemnants.length > 0
+                        ? planData.stockRemnants
+                            .map((r) => `${r.pocetKs}× ${r.profil} – ${r.delkaMm} mm`)
+                            .join(', ')
+                        : 'Žádné zbytky nad limit skladu'}
+                    </div>
+                  </div>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Firemní PIN *</label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    value={cloudPinInput}
+                    onChange={(e) => setCloudPinInput(e.target.value)}
+                    placeholder="Např. 1234"
+                    className="w-full h-10 px-3 rounded-xl border border-slate-300 font-bold text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Pracoviště / jméno</label>
+                  <input
+                    type="text"
+                    value={cloudUserInput}
+                    onChange={(e) => setCloudUserInput(e.target.value)}
+                    placeholder="Např. Pila"
+                    className="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+
+              {stockSyncError && (
+                <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-bold text-red-800">
+                  {stockSyncError}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isSyncingStock}
+                onClick={() => setIsStockSyncModalOpen(false)}
+                className="h-10 px-4 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700"
+              >
+                Zrušit
+              </button>
+              <button
+                type="button"
+                disabled={isSyncingStock}
+                onClick={executeDirectStockSync}
+                className="h-10 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center gap-2"
+              >
+                {isSyncingStock ? <Loader2 className="w-4 h-4 animate-spin" /> : <CloudUpload className="w-4 h-4" />}
+                <span>{isSyncingStock ? 'Ukládám na Disk Google...' : 'Potvrdit a uložit na Sklad'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
