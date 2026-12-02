@@ -9,7 +9,6 @@ import {
   Plus,
   RotateCcw,
   Trash2,
-  ShoppingCart,
   Printer,
   Download,
   Copy,
@@ -26,7 +25,6 @@ import {
   Loader2,
   CloudUpload,
   RefreshCw,
-  Truck,
   Database,
   ClipboardList,
   ChevronDown,
@@ -52,6 +50,7 @@ const MATERIALS = [
     shortLabel: 'S235JR',
     label: 'S235JR – Běžná ocel',
     badgeClass: 'bg-white text-slate-800 border-slate-300',
+    rowAccent: '#cbd5e1',
     printUnderline: '#94a3b8',
     pdfRgb: [148, 163, 184],
   },
@@ -60,6 +59,7 @@ const MATERIALS = [
     shortLabel: 'S355J2',
     label: 'S355J2 – Tvrdý materiál 355',
     badgeClass: 'bg-emerald-600 text-white border-emerald-700',
+    rowAccent: '#16a34a',
     printUnderline: '#16a34a',
     pdfRgb: [22, 163, 74],
   },
@@ -68,6 +68,7 @@ const MATERIALS = [
     shortLabel: 'P235GH',
     label: 'P235GH – Kotlová / tlaková ocel',
     badgeClass: 'bg-amber-400 text-slate-950 border-amber-500',
+    rowAccent: '#eab308',
     printUnderline: '#eab308',
     pdfRgb: [234, 179, 8],
   },
@@ -76,6 +77,7 @@ const MATERIALS = [
     shortLabel: 'Nerez',
     label: 'Nerez 1.4301 / 1.4404 / 1.4571',
     badgeClass: 'bg-blue-600 text-white border-blue-700',
+    rowAccent: '#2563eb',
     printUnderline: '#2563eb',
     pdfRgb: [37, 99, 235],
   },
@@ -84,6 +86,7 @@ const MATERIALS = [
     shortLabel: 'Žáruvzd.',
     label: 'Žáruvzdorná ocel (1.4828 / 1.4841)',
     badgeClass: 'bg-orange-600 text-white border-orange-700',
+    rowAccent: '#ea580c',
     printUnderline: '#ea580c',
     pdfRgb: [234, 88, 12],
   },
@@ -365,13 +368,6 @@ function normalizeGradeGroup(raw) {
   }
   if (g.includes('corten') || g.includes('1.48') || g.includes('zar')) return 'zar';
   return g;
-}
-
-function getTransportHint(maxLenMm) {
-  if (!maxLenMm || maxLenMm <= 0) return 'Není nutný nákup';
-  if (maxLenMm <= 6000) return 'Max. 6 m – dodávka / běžné auto';
-  if (maxLenMm <= 12000) return 'Max. 12 m – nákladní auto / návěs';
-  return 'Max. 15 m – dlouhý návěs / speciální doprava';
 }
 
 function mapToStockCardMeta(profileName, materialId, kgPerM) {
@@ -900,29 +896,29 @@ function parseExcelRowsToItems(matrix) {
 }
 
 // ============================================================================
-// 3. OPTIMALIZÁTOR: OKAMŽITÝ PŘEPOČET PARAMETRŮ PILY + VOLITELNÝ SKLAD
+// 3. OPTIMALIZÁTOR ŘEZŮ (BEZ SVĚRÁKU, OKAMŽITÝ PŘEPOČET VŠECH PARAMETRŮ PILY)
 // ============================================================================
 
 function packCutsOnCommercialLength(cuts, barLengthMm, settings) {
   const kerf = Math.max(0, toNum(settings.kerf, 2));
   const trim = Math.max(0, toNum(settings.trim, 20));
+  const extra = Math.max(0, toNum(settings.extra, 0));
   const stockMin = Math.max(0, toNum(settings.stockMin, 1500));
 
-  const actualBarLen = barLengthMm;
+  const actualBarLen = barLengthMm + extra;
   const usableStart = Math.max(0, actualBarLen - trim);
 
-  const sortedCuts = [...cuts].sort((a, b) => b.cutLength - a.cutLength);
+  const sortedCuts = [...cuts].sort((a, b) => b.length - a.length);
   const bars = [];
 
   sortedCuts.forEach((cut) => {
-    const pieceLen = cut.cutLength;
     let bestIdx = -1;
     let bestRemAfter = Infinity;
 
     for (let b = 0; b < bars.length; b++) {
       const bar = bars[b];
-      if (bar.remaining >= pieceLen) {
-        const remAfter = Math.max(0, bar.remaining - pieceLen - (bar.remaining > pieceLen ? kerf : 0));
+      if (bar.remaining >= cut.length) {
+        const remAfter = bar.remaining - cut.length;
         if (remAfter < bestRemAfter) {
           bestRemAfter = remAfter;
           bestIdx = b;
@@ -932,25 +928,31 @@ function packCutsOnCommercialLength(cuts, barLengthMm, settings) {
 
     if (bestIdx >= 0) {
       const bar = bars[bestIdx];
-      const appliedKerf = bar.remaining > pieceLen ? kerf : 0;
+      const remAfter = bar.remaining - cut.length;
       bar.cuts.push(cut);
-      bar.remaining = Math.max(0, bar.remaining - pieceLen - appliedKerf);
-      bar.usedLength += pieceLen;
-      bar.cutCount += 1;
+      bar.usedLength += cut.length;
+      if (remAfter > 0) {
+        bar.remaining = Math.max(0, remAfter - kerf);
+        bar.cutCount += 1;
+      } else {
+        bar.remaining = 0;
+      }
     } else {
-      const effectiveUsable = Math.max(usableStart, pieceLen);
-      const appliedKerf = pieceLen < effectiveUsable ? kerf : 0;
-      const remaining = Math.max(0, effectiveUsable - pieceLen - appliedKerf);
+      const effectiveUsable = Math.max(usableStart, cut.length);
+      const remAfter = Math.max(0, effectiveUsable - cut.length);
+      const remaining = remAfter > 0 ? Math.max(0, remAfter - kerf) : 0;
+      const cutCount = (trim > 0 ? 1 : 0) + (remAfter > 0 ? 1 : 0);
+
       bars.push({
         source: 'buy',
         nominalLength: barLengthMm,
         actualLength: actualBarLen,
         appliedTrim: trim,
         cuts: [cut],
-        usedLength: pieceLen,
+        usedLength: cut.length,
         remaining,
-        cutCount: trim > 0 ? 2 : 1,
-        oversizeWarning: pieceLen > usableStart,
+        cutCount,
+        oversizeWarning: cut.length > usableStart,
       });
     }
   });
@@ -974,7 +976,6 @@ function packCutsOnCommercialLength(cuts, barLengthMm, settings) {
   const totalStockMm = finalized.reduce((s, b) => s + b.stock, 0);
   const oversizeCount = finalized.filter((b) => b.oversizeWarning).length;
   const scrapPct = totalBuyMm > 0 ? (totalScrapMm / totalBuyMm) * 100 : 0;
-  const utilPct = totalBuyMm > 0 ? (totalUsedMm / totalBuyMm) * 100 : 0;
 
   return {
     barLengthMm,
@@ -985,32 +986,25 @@ function packCutsOnCommercialLength(cuts, barLengthMm, settings) {
     totalScrapMm,
     totalStockMm,
     scrapPct,
-    utilPct,
     oversizeCount,
   };
 }
 
 function evaluateCommercialOptions(unmatchedCuts, settings) {
   if (!unmatchedCuts || unmatchedCuts.length === 0) {
-    return { options: [], recommendedLength: 6000, reason: 'Vše pokryto ze skladu' };
+    return { options: [], recommendedLength: 6000 };
   }
 
   const lengths = [6000, 12000, 15000];
   const options = lengths.map((len) => packCutsOnCommercialLength(unmatchedCuts, len, settings));
 
-  // Výchozí délka vždy 6 m, pokud se všechny dílce vejdou; jinak nejbližší delší (12 m / 15 m)
+  // Výchozí délka je vždy 6 m (pokud se do ní všechny dílce vejdou), jinak nejbližší delší
   const valid = options.filter((o) => o.oversizeCount === 0);
   const best = valid.length > 0 ? valid[0] : options[options.length - 1];
-
-  const reason =
-    best.barLengthMm === 6000
-      ? `Výchozí 6 m (${best.barCount} ks, odpad ${formatNum(best.scrapPct, 1)} %)`
-      : `Délka dílce vyžaduje ${best.barLengthMm / 1000} m (${best.barCount} ks, odpad ${formatNum(best.scrapPct, 1)} %)`;
 
   return {
     options,
     recommendedLength: best.barLengthMm,
-    reason,
   };
 }
 
@@ -1029,17 +1023,15 @@ function allocateFromCloudStock(allCuts, availableStockBars, settings) {
 
   const openedBars = [];
   const unmatchedCuts = [];
-  const sortedCuts = [...allCuts].sort((a, b) => b.cutLength - a.cutLength);
+  const sortedCuts = [...allCuts].sort((a, b) => b.length - a.length);
 
   sortedCuts.forEach((cut) => {
-    const pieceLen = cut.cutLength;
     let bestOpenIdx = -1;
     let bestRem = Infinity;
-
     for (let i = 0; i < openedBars.length; i++) {
       const bar = openedBars[i];
-      if (bar.remaining >= pieceLen) {
-        const remAfter = Math.max(0, bar.remaining - pieceLen - (bar.remaining > pieceLen ? kerf : 0));
+      if (bar.remaining >= cut.length) {
+        const remAfter = bar.remaining - cut.length;
         if (remAfter < bestRem) {
           bestRem = remAfter;
           bestOpenIdx = i;
@@ -1049,26 +1041,31 @@ function allocateFromCloudStock(allCuts, availableStockBars, settings) {
 
     if (bestOpenIdx >= 0) {
       const bar = openedBars[bestOpenIdx];
-      const appliedKerf = bar.remaining > pieceLen ? kerf : 0;
+      const remAfter = bar.remaining - cut.length;
       bar.cuts.push(cut);
-      bar.remaining = Math.max(0, bar.remaining - pieceLen - appliedKerf);
-      bar.usedLength += pieceLen;
-      bar.cutCount += 1;
+      bar.usedLength += cut.length;
+      if (remAfter > 0) {
+        bar.remaining = Math.max(0, remAfter - kerf);
+        bar.cutCount += 1;
+      } else {
+        bar.remaining = 0;
+      }
       return;
     }
 
-    const minNeededBarLen = pieceLen + trim;
-    let chosenPoolIdx = unusedPool.findIndex((b) => b.lengthMm >= minNeededBarLen);
+    const minNeededWithTrim = cut.length + trim;
+    let chosenPoolIdx = unusedPool.findIndex((b) => b.lengthMm >= minNeededWithTrim);
     if (chosenPoolIdx < 0 && trim > 0) {
-      chosenPoolIdx = unusedPool.findIndex((b) => b.lengthMm >= pieceLen);
+      chosenPoolIdx = unusedPool.findIndex((b) => b.lengthMm >= cut.length);
     }
 
     if (chosenPoolIdx >= 0) {
       const stockBar = unusedPool.splice(chosenPoolIdx, 1)[0];
-      const appliedTrim = stockBar.lengthMm >= pieceLen + trim ? trim : 0;
+      const appliedTrim = stockBar.lengthMm >= cut.length + trim ? trim : 0;
       const usable = stockBar.lengthMm - appliedTrim;
-      const appliedKerf = pieceLen < usable ? kerf : 0;
-      const remaining = Math.max(0, usable - pieceLen - appliedKerf);
+      const remAfter = Math.max(0, usable - cut.length);
+      const remaining = remAfter > 0 ? Math.max(0, remAfter - kerf) : 0;
+      const cutCount = (appliedTrim > 0 ? 1 : 0) + (remAfter > 0 ? 1 : 0);
 
       openedBars.push({
         source: 'stock',
@@ -1080,9 +1077,9 @@ function allocateFromCloudStock(allCuts, availableStockBars, settings) {
         actualLength: stockBar.lengthMm,
         appliedTrim,
         cuts: [cut],
-        usedLength: pieceLen,
+        usedLength: cut.length,
         remaining,
-        cutCount: appliedTrim > 0 ? 2 : 1,
+        cutCount,
         oversizeWarning: false,
       });
       return;
@@ -1158,8 +1155,9 @@ function AngleSvgPreview({ angleNote, profile = '', profileOrient = '', large = 
 
 export default function App() {
   const [items, setItems] = useState(INITIAL_ITEMS);
+  const [expandedItemIds, setExpandedItemIds] = useState({});
 
-  // Parametry zakázky a pily (výchozí hodnoty dle zadání, bez svěráku CNC)
+  // Výchozí parametry pily dle požadavku (bez svěráku)
   const [orderNumber, setOrderNumber] = useState('ZAK-2026');
   const [kerf, setKerf] = useState('2');
   const [trim, setTrim] = useState('20');
@@ -1167,25 +1165,21 @@ export default function App() {
   const [stockMin, setStockMin] = useState('1500');
   const [addReserve, setAddReserve] = useState(false);
 
-  // Rozbalené vysouvací lišty detailu v kompaktním seznamu položek
-  const [expandedItemIds, setExpandedItemIds] = useState({});
-
-  // Uživatelský výběr délky tyče (6 / 12 / 15 m) pro každý profil
   const [groupBarLengths, setGroupBarLengths] = useState({});
 
-  // Sklad je ve výchozím stavu VYPNUTÝ – zapíná se ručně tlačítkem „Zkontrolovat sklad“
+  // Sklad je výchozí VYPNUTÝ – zapne se až ručně tlačítkem „Zkontrolovat sklad“
   const [useCloudStockInPlan, setUseCloudStockInPlan] = useState(false);
   const [cloudStockData, setCloudStockData] = useState([]);
   const [cloudStatus, setCloudStatus] = useState('idle'); // idle | loading | connected | error
   const [cloudStatusMsg, setCloudStatusMsg] = useState('');
 
-  // Modal pro zadání PINu při kontrole skladu
+  // Modal pro PIN
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
   const [cloudPinInput, setCloudPinInput] = useState('');
   const [cloudUserInput, setCloudUserInput] = useState('');
   const [pinModalError, setPinModalError] = useState('');
 
-  // Modal pro ruční potvrzení odpisu ze Skladu
+  // Modal pro ruční odepsání ze Skladu na Disku Google
   const [isDeductModalOpen, setIsDeductModalOpen] = useState(false);
   const [deductStockBarsOpt, setDeductStockBarsOpt] = useState(true);
   const [returnStockRemnantsOpt, setReturnStockRemnantsOpt] = useState(true);
@@ -1193,7 +1187,7 @@ export default function App() {
   const [isSyncingStock, setIsSyncingStock] = useState(false);
   const [stockSyncError, setStockSyncError] = useState('');
 
-  // Aktivní karta: výchozí 'plan' (Řezný plán tyčí); po zapnutí skladu také 'withdrawals' a 'purchase'
+  // Aktivní náhled: výchozí 'plan' (Řezný plán tyčí), při zapnutém skladu i 'withdrawals'
   const [activePreviewTab, setActivePreviewTab] = useState('plan');
 
   const [appendImport, setAppendImport] = useState(false);
@@ -1265,11 +1259,7 @@ export default function App() {
     `;
   }, [printOrientation]);
 
-  const toggleItemExpanded = (id) => {
-    setExpandedItemIds((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  // Načtení skladu z Disku Google AŽ NA RUČNÍ KLIKNUTÍ
+  // Načtení skladu z Disku Google AŽ PO RUČNÍM KLIKNUTÍ NA TLAČÍTKO
   const fetchCloudStockOnDemand = async (overridePin = null) => {
     const pin = String(overridePin ?? localStorage.getItem(CLOUD_PIN_KEY) ?? '').trim();
     if (!pin) {
@@ -1301,8 +1291,8 @@ export default function App() {
       setUseCloudStockInPlan(true);
 
       const nowTime = new Date().toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
-      setCloudStatusMsg(`Sklad zkontrolován (${list.length} karet · v${ver} · ${nowTime})`);
-      showToast(`Sklad zkontrolován (${list.length} karet) – v řezném plánu vidíte SKLAD vs. NÁKUP.`);
+      setCloudStatusMsg(`Sklad aktivní (${list.length} karet · v${ver} · ${nowTime})`);
+      showToast(`Sklad zkontrolován (${list.length} karet) – tyče ze skladu jsou označeny zeleně.`);
       return true;
     } catch (err) {
       setCloudStatus('error');
@@ -1315,7 +1305,7 @@ export default function App() {
   const handleDisableStockComparison = () => {
     setUseCloudStockInPlan(false);
     setActivePreviewTab('plan');
-    showToast('Přepnuto zpět na čistý řezný plán bez Skladu.');
+    showToast('Přepnuto na čistý řezný plán bez Skladu.');
   };
 
   // ==========================================================================
@@ -1323,9 +1313,7 @@ export default function App() {
   // ==========================================================================
 
   const planData = useMemo(() => {
-    const pieceExtraMm = Math.max(0, Math.round(toNum(extra, 0)));
     const groupMap = new Map();
-
     items.forEach((it) => {
       const len = toNum(it.length, 0);
       const qty = Math.round(toNum(it.qty, 0));
@@ -1339,7 +1327,7 @@ export default function App() {
       groupMap.get(key).items.push(it);
     });
 
-    const settings = { kerf, trim, stockMin, addReserve };
+    const settings = { kerf, trim, extra, stockMin, addReserve };
     const itemCoverage = {};
     items.forEach((it) => {
       itemCoverage[it.id] = { totalQty: Math.max(0, Math.round(toNum(it.qty, 0))), fromStock: 0, toBuy: 0 };
@@ -1355,8 +1343,6 @@ export default function App() {
     let totalBuyBars = 0;
     let totalBuyMeters = 0;
     let totalBuyKg = 0;
-    let maxBuyBarLengthMm = 0;
-
     let totalNetKg = 0;
     let totalCuts = 0;
 
@@ -1367,20 +1353,17 @@ export default function App() {
       let maxLenItem = null;
       let maxLenVal = 0;
       grp.items.forEach((item) => {
-        const baseLen = Math.round(toNum(item.length, 0));
+        const len = toNum(item.length, 0);
         const qty = Math.max(0, Math.round(toNum(item.qty, 0)));
-        if (baseLen <= 0 || qty <= 0) return;
-        const cutLength = baseLen + pieceExtraMm;
-        if (baseLen > maxLenVal) {
-          maxLenVal = baseLen;
+        if (len <= 0 || qty <= 0) return;
+        if (len > maxLenVal) {
+          maxLenVal = len;
           maxLenItem = item;
         }
         for (let i = 0; i < qty; i++) {
           cuts.push({
             itemId: item.id,
-            length: baseLen,
-            cutLength,
-            extraMm: pieceExtraMm,
+            length: len,
             drawing: item.drawing || '',
             position: item.position || '',
             angleNote: item.angleNote || '',
@@ -1391,12 +1374,9 @@ export default function App() {
       });
 
       if (addReserve && maxLenItem) {
-        const baseLen = Math.round(toNum(maxLenItem.length, 0));
         cuts.push({
           itemId: null,
-          length: baseLen,
-          cutLength: baseLen + pieceExtraMm,
-          extraMm: pieceExtraMm,
+          length: toNum(maxLenItem.length, 0),
           drawing: maxLenItem.drawing || 'REZ',
           position: 'REZ',
           angleNote: maxLenItem.angleNote || '',
@@ -1458,7 +1438,6 @@ export default function App() {
           totalScrapMm: 0,
           totalStockMm: 0,
           scrapPct: 0,
-          utilPct: 0,
         };
       const selectedBuyLen = chosenBuyOption.barLengthMm;
 
@@ -1476,9 +1455,6 @@ export default function App() {
 
       const buyMeters = buyBars.length * (selectedBuyLen / 1000);
       const buyKg = buyMeters * kgPerM;
-      if (buyBars.length > 0 && selectedBuyLen > maxBuyBarLengthMm) {
-        maxBuyBarLengthMm = selectedBuyLen;
-      }
 
       const netMeters = allBars.reduce((s, b) => s + b.usedLength / 1000, 0);
       const netKg = netMeters * kgPerM;
@@ -1502,7 +1478,6 @@ export default function App() {
       totalBuyBars += buyBars.length;
       totalBuyMeters += buyMeters;
       totalBuyKg += buyKg;
-
       totalNetKg += netKg;
       totalCuts += cutsCount;
 
@@ -1516,11 +1491,8 @@ export default function App() {
         stockNetDeductKg,
         stockReturnRemnants,
         stockReturnMeters,
-        buyChoiceMode: groupBarLengths[grp.key] || selectedBuyLen,
         selectedBuyLen,
         commercialOptions: commercialEval.options,
-        recommendedLength: commercialEval.recommendedLength,
-        recommendedReason: commercialEval.reason,
         buyBars,
         buyMeters,
         buyKg,
@@ -1534,35 +1506,30 @@ export default function App() {
     const withdrawalGroups = groups.filter((g) => g.usedStockBars.length > 0);
     const purchaseGroups = groups.filter((g) => g.buyBars.length > 0);
 
-    const buildRemnantList = (sourceFilter) => {
-      const map = new Map();
-      groups.forEach((g) => {
-        const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
-        g.bars.forEach((bar) => {
-          if (sourceFilter && bar.source !== sourceFilter) return;
-          if (bar.isStock && bar.stock > 0) {
-            const delkaMm = Math.round(bar.stock);
-            const rKey = `${g.profile}||${mInfo.shortLabel}||${delkaMm}`;
-            if (map.has(rKey)) {
-              map.get(rKey).pocetKs += 1;
-            } else {
-              map.set(rKey, {
-                profil: g.profile,
-                materialId: g.material,
-                jakost: mInfo.shortLabel,
-                delkaMm,
-                pocetKs: 1,
-                kgPerM: g.kgPerM,
-                source: bar.source,
-              });
-            }
+    const buySourceRemnantsMap = new Map();
+    groups.forEach((g) => {
+      const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
+      g.bars.forEach((bar) => {
+        if (bar.source !== 'buy') return;
+        if (bar.isStock && bar.stock > 0) {
+          const delkaMm = Math.round(bar.stock);
+          const rKey = `${g.profile}||${mInfo.shortLabel}||${delkaMm}`;
+          if (buySourceRemnantsMap.has(rKey)) {
+            buySourceRemnantsMap.get(rKey).pocetKs += 1;
+          } else {
+            buySourceRemnantsMap.set(rKey, {
+              profil: g.profile,
+              materialId: g.material,
+              jakost: mInfo.shortLabel,
+              delkaMm,
+              pocetKs: 1,
+              kgPerM: g.kgPerM,
+            });
           }
-        });
+        }
       });
-      return Array.from(map.values());
-    };
-
-    const buySourceRemnants = buildRemnantList('buy');
+    });
+    const buySourceRemnants = Array.from(buySourceRemnantsMap.values());
     const totalBuyRemnantPieces = buySourceRemnants.reduce((s, r) => s + r.pocetKs, 0);
 
     const flatRows = [];
@@ -1571,7 +1538,7 @@ export default function App() {
         const sourceTag = useCloudStockInPlan ? (bar.source === 'stock' ? 'SKLAD' : 'NÁKUP') : '';
         if (workshopMode === 'single') {
           bar.cuts.forEach((cut, idx) => {
-            const unitKg = (cut.cutLength / 1000) * g.kgPerM;
+            const unitKg = (cut.length / 1000) * g.kgPerM;
             flatRows.push({
               rowKey: `${g.key}-b${bar.index}-s${idx}`,
               tyc: `#${bar.index}`,
@@ -1581,9 +1548,7 @@ export default function App() {
               ks: 1,
               profile: g.profile,
               material: g.material,
-              length: cut.cutLength,
-              baseLength: cut.length,
-              extraMm: cut.extraMm,
+              length: cut.length,
               angleNote: cut.angleNote,
               note: cut.note,
               profileOrient: cut.profileOrient,
@@ -1596,7 +1561,7 @@ export default function App() {
             const sig = [
               cut.drawing || '',
               cut.position || '',
-              cut.cutLength,
+              cut.length,
               cut.angleNote || '',
               cut.note || '',
               cut.profileOrient || '',
@@ -1605,7 +1570,7 @@ export default function App() {
             if (groupedOnBar.has(sig)) {
               const existing = groupedOnBar.get(sig);
               existing.ks += 1;
-              existing.rowKg += (cut.cutLength / 1000) * g.kgPerM;
+              existing.rowKg += (cut.length / 1000) * g.kgPerM;
             } else {
               groupedOnBar.set(sig, {
                 rowKey: `${g.key}-b${bar.index}-g${idx}`,
@@ -1616,13 +1581,11 @@ export default function App() {
                 ks: 1,
                 profile: g.profile,
                 material: g.material,
-                length: cut.cutLength,
-                baseLength: cut.length,
-                extraMm: cut.extraMm,
+                length: cut.length,
                 angleNote: cut.angleNote,
                 note: cut.note,
                 profileOrient: cut.profileOrient,
-                rowKg: (cut.cutLength / 1000) * g.kgPerM,
+                rowKg: (cut.length / 1000) * g.kgPerM,
               });
             }
           });
@@ -1636,7 +1599,6 @@ export default function App() {
     const hasAnyNote = flatRows.some((r) => Boolean(r.note && r.note.trim()));
 
     return {
-      pieceExtraMm,
       groups,
       withdrawalGroups,
       purchaseGroups,
@@ -1655,8 +1617,6 @@ export default function App() {
       totalBuyBars,
       totalBuyMeters,
       totalBuyKg,
-      maxBuyBarLengthMm,
-      transportHint: getTransportHint(maxBuyBarLengthMm),
       totalNetKg,
       totalCuts,
     };
@@ -1677,13 +1637,13 @@ export default function App() {
     const count = planData.flatRows.length;
     if (printOrientation === 'landscape') {
       if (count <= 18) return { fontSize: '12.5px', cellPad: '5px 6px' };
-      if (count <= 28) return { fontSize: '11px', cellPad: '3.5px 5px' };
+      if (count <= 30) return { fontSize: '11px', cellPad: '3.5px 5px' };
       return { fontSize: '10px', cellPad: '2.5px 4.5px' };
     }
-    if (count <= 22) return { fontSize: '12.5px', cellPad: '5px 5px' };
-    if (count <= 34) return { fontSize: '11px', cellPad: '3.5px 4.5px' };
-    if (count <= 48) return { fontSize: '10px', cellPad: '2.4px 4px' };
-    return { fontSize: '9.4px', cellPad: '1.8px 3.5px' };
+    if (count <= 24) return { fontSize: '12.5px', cellPad: '5px 5.5px' };
+    if (count <= 36) return { fontSize: '11px', cellPad: '3.5px 5px' };
+    if (count <= 50) return { fontSize: '10px', cellPad: '2.2px 4px' };
+    return { fontSize: '9.2px', cellPad: '1.8px 3.5px' };
   }, [planData.flatRows.length, printOrientation]);
 
   // ==========================================================================
@@ -1884,9 +1844,7 @@ export default function App() {
       });
 
       const actionParts = [];
-      if (deductStockBarsOpt && deductedBarsCount > 0) {
-        actionParts.push(`odpis ${formatNum(deductedMetersTotal, 2)} m (${deductedBarsCount} tyčí)`);
-      }
+      if (deductStockBarsCount > 0) actionParts.push(`odpis ${formatNum(deductedMetersTotal, 2)} m (${deductedBarsCount} tyčí)`);
       if (returnedRemnantsCount > 0) actionParts.push(`+${returnedRemnantsCount} zb. ze skladu`);
       if (addedBoughtRemnantsCount > 0) actionParts.push(`+${addedBoughtRemnantsCount} zb. z nákupu`);
       const actionNote = `Řezný plán ${zakazkaLabel}: ${actionParts.join(', ') || 'úprava'}`;
@@ -1929,8 +1887,24 @@ export default function App() {
   };
 
   // ==========================================================================
-  // CRUD POLOŽEK
+  // CRUD POLOŽEK & VYSOUVACÍ LIŠTA
   // ==========================================================================
+
+  const toggleItemExpanded = (id) => {
+    setExpandedItemIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const toggleAllItemsExpanded = (expand) => {
+    if (!expand) {
+      setExpandedItemIds({});
+      return;
+    }
+    const allMap = {};
+    items.forEach((it) => {
+      allMap[it.id] = true;
+    });
+    setExpandedItemIds(allMap);
+  };
 
   const addItem = () => {
     const newId = `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1985,7 +1959,6 @@ export default function App() {
     setExpandedItemIds({});
     setCheckedRows({});
     setStockSyncNotice('');
-    setExtra('0');
     showToast('Seznam položek byl vyčištěn.');
   };
 
@@ -2005,21 +1978,8 @@ export default function App() {
   };
 
   // ==========================================================================
-  // AI IMPORT Z FOTEK / PDF + EXCEL / DXF (PŘI NOVÉ ROZPISCE VYNULUJE PŘÍDAVEK NA 0)
+  // AI IMPORT Z FOTEK / PDF + EXCEL / DXF
   // ==========================================================================
-
-  const applyImportedItems = (imported, sourceLabel) => {
-    if (!appendImport) {
-      setExtra('0');
-      setExpandedItemIds({});
-      setGroupBarLengths({});
-      setItems(imported);
-    } else {
-      setItems((prev) => [...prev, ...imported]);
-    }
-    setActivePreviewTab('plan');
-    showToast(`Načteno ${imported.length} položek (${sourceLabel}) – řezný plán je připraven.`);
-  };
 
   const extractItemsFromAiPayload = (aiJson) => {
     const rawText =
@@ -2110,7 +2070,10 @@ Každý objekt musí mít klíče:
       if (collected.length === 0) {
         setErrorMsg('Z vybraných fotek se nepodařilo rozpoznat žádné řezné položky.');
       } else {
-        applyImportedItems(collected, 'z fotek');
+        setItems((prev) => (appendImport ? [...prev, ...collected] : collected));
+        setExpandedItemIds({});
+        setActivePreviewTab('plan');
+        showToast(`Načteno ${collected.length} položek z fotek – řezný plán je připraven.`);
       }
     } catch (err) {
       setErrorMsg(err.message || 'Nepodařilo se zpracovat fotky.');
@@ -2144,7 +2107,10 @@ Každý objekt musí mít klíče:
       if (collected.length === 0) {
         setErrorMsg('Z PDF nebyla rozpoznána žádná položka k řezání.');
       } else {
-        applyImportedItems(collected, 'z PDF');
+        setItems((prev) => (appendImport ? [...prev, ...collected] : collected));
+        setExpandedItemIds({});
+        setActivePreviewTab('plan');
+        showToast(`Načteno ${collected.length} položek z PDF – řezný plán je připraven.`);
       }
     } catch (err) {
       setErrorMsg(err.message || 'Chyba při čtení PDF.');
@@ -2176,7 +2142,10 @@ Každý objekt musí mít klíče:
       if (imported.length === 0) {
         setErrorMsg('V Excel souboru nebyly nalezeny platné délky a kusy.');
       } else {
-        applyImportedItems(imported, 'z Excelu');
+        setItems((prev) => (appendImport ? [...prev, ...imported] : imported));
+        setExpandedItemIds({});
+        setActivePreviewTab('plan');
+        showToast(`Načteno ${imported.length} položek z Excelu – řezný plán je připraven.`);
       }
     } catch (err) {
       setErrorMsg(err.message || 'Chyba při čtení Excel souboru.');
@@ -2238,14 +2207,17 @@ Každý objekt musí mít klíče:
         profileOrient: 'i-upright',
       }));
 
-      applyImportedItems(imported, 'z DXF');
+      setItems((prev) => (appendImport ? [...prev, ...imported] : imported));
+      setExpandedItemIds({});
+      setActivePreviewTab('plan');
+      showToast(`Načteno ${imported.length} unikátních délek z DXF – řezný plán je připraven.`);
     } catch (err) {
       setErrorMsg(err.message || 'Nepodařilo se přečíst DXF soubor.');
     }
   };
 
   // ==========================================================================
-  // KOPÍROVÁNÍ A EXPORTY
+  // KOPÍROVÁNÍ A EXPORTY (VÝDEJKA ODPISŮ, CNC, PDF NA 1 LIST A4)
   // ==========================================================================
 
   const copyWithdrawalsSummary = async () => {
@@ -2280,49 +2252,6 @@ Každý objekt musí mít klíče:
     }
   };
 
-  const copyPurchaseSummary = async () => {
-    const lines = [
-      `OBJEDNÁVKA MATERIÁLU – ${orderNumber}`,
-      `Datum: ${new Date().toLocaleDateString('cs-CZ')}`,
-      `Doprava: ${planData.transportHint}`,
-      '----------------------------------------',
-      ...planData.purchaseGroups.map((g) => {
-        const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
-        return `• ${g.profile} (${mInfo.shortLabel}): ${g.buyBars.length} ks × ${
-          g.selectedBuyLen / 1000
-        } m (${formatNum(g.buyMeters, 1)} m / ${formatNum(g.buyKg, 1)} kg)`;
-      }),
-      '----------------------------------------',
-      `CELKEM TYČÍ: ${planData.totalBuyBars} ks • ${formatNum(planData.totalBuyMeters, 1)} m • ${formatNum(
-        planData.totalBuyKg,
-        1
-      )} kg (${formatNum(planData.totalBuyKg / 1000, 2)} t)`,
-    ];
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'));
-      setCopiedType('purchase');
-      showToast('Objednávka materiálu zkopírována.');
-      setTimeout(() => setCopiedType(''), 2000);
-    } catch {
-      setErrorMsg('Kopírování do schránky prohlížeč zablokoval.');
-    }
-  };
-
-  const exportPurchaseCsv = () => {
-    const head = 'Zakazka;Profil;Jakost;ObjednatTyci_ks;DelkaTyce_m;Celkem_m;Hmotnost_kg;Doprava\n';
-    const body = planData.purchaseGroups
-      .map((g) => {
-        const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
-        return `${orderNumber};${g.profile};${mInfo.shortLabel};${g.buyBars.length};${
-          g.selectedBuyLen / 1000
-        };${g.buyMeters.toFixed(2).replace('.', ',')};${g.buyKg.toFixed(1).replace('.', ',')};${getTransportHint(
-          g.selectedBuyLen
-        )}`;
-      })
-      .join('\n');
-    downloadFile(`nakup-${sanitizeFilenamePart(orderNumber)}.csv`, '\uFEFF' + head + body, 'text/csv;charset=utf-8');
-  };
-
   const exportCncFile = (format) => {
     const flatCuts = [];
     planData.groups.forEach((g) => {
@@ -2337,7 +2266,7 @@ Každý objekt musí mít klíče:
             tycCislo: b.index,
             delkaTyceMm: b.actualLength,
             rezPoradi: idx + 1,
-            delkaKusuMm: c.cutLength,
+            delkaKusuMm: c.length,
             vykres: c.drawing,
             pozice: c.position,
             uhel: c.angleNote,
@@ -2378,7 +2307,7 @@ Každý objekt musí mít klíče:
   };
 
   // ==========================================================================
-  // GENERÁTOR PDF (ÚSPORNĚ SLOUČENO DO A4 VÝŠKA / ŠÍŘKA BEZ ZBYTEČNÝCH STRAN)
+  // GENERÁTOR PDF (ÚSPORNĚ SLOUČENÉ DO A4 – VÝŠKA / ŠÍŘKA)
   // ==========================================================================
 
   const buildPdfDocument = async (sectionOverride = null) => {
@@ -2409,38 +2338,44 @@ Každý objekt musí mít klíče:
     const contentW = pageW - margin * 2;
     const todayStr = new Date().toLocaleDateString('cs-CZ');
 
-    // Kompaktní záhlaví na 1. straně
+    // Kompaktní hlavička na začátku listu A4
     doc.setFont(fontName, 'bold');
-    doc.setFontSize(9.5);
+    doc.setFontSize(10);
     doc.setTextColor(15, 23, 42);
-    doc.text(txt(`RIKVAN ŘEZNÝ PLÁN  ·  ${orderNumber || 'ZAKÁZKA'}`), margin, margin + 3.2);
+    doc.text(txt(`RIKVAN ŘEZNÝ PLÁN  ·  ${orderNumber || 'ZAKÁZKA'}`), margin, margin + 3.5);
 
     doc.setFont(fontName, 'normal');
-    doc.setFontSize(7.8);
+    doc.setFontSize(8);
     doc.setTextColor(71, 85, 105);
-    const paramMeta = `Prořez ${kerf} mm · Ořez ${trim} mm${
-      planData.pieceExtraMm > 0 ? ` · Přídavek +${planData.pieceExtraMm} mm` : ''
-    } · Sklad od ${stockMin} mm · ${todayStr}`;
-    doc.text(txt(paramMeta), pageW - margin, margin + 3.2, { align: 'right' });
+    doc.text(
+      txt(`Prořez ${kerf} mm · Ořez čela ${trim} mm · Sklad od ${stockMin} mm · ${todayStr}`),
+      pageW - margin,
+      margin + 3.5,
+      { align: 'right' }
+    );
 
     doc.setDrawColor(15, 23, 42);
     doc.setLineWidth(0.35);
-    doc.line(margin, margin + 4.6, pageW - margin, margin + 4.6);
+    doc.line(margin, margin + 5, pageW - margin, margin + 5);
 
-    let currentY = margin + 6.8;
+    let currentY = margin + 6.5;
+    let hasAddedSection = false;
 
-    const addSectionToPage = (title, head, body, headStylesTheme) => {
+    const addCompactSection = (title, head, body, theme) => {
       if (body.length === 0) return;
+      if (hasAddedSection) currentY += 3.5;
+      hasAddedSection = true;
+
       if (currentY > pageH - 22) {
         doc.addPage();
         currentY = margin + 2;
       }
 
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(8.0);
+      doc.setFontSize(8.2);
       doc.setTextColor(15, 23, 42);
-      doc.text(txt(title), margin, currentY + 2.4);
-      currentY += 3.8;
+      doc.text(txt(title), margin, currentY + 2.8);
+      currentY += 4.2;
 
       doc.autoTable({
         startY: currentY,
@@ -2451,7 +2386,7 @@ Každý objekt musí mít klíče:
         styles: {
           font: fontName,
           fontSize: 7.8,
-          cellPadding: { top: 0.85, bottom: 0.85, left: 1.2, right: 1.2 },
+          cellPadding: { top: 0.9, bottom: 0.9, left: 1.2, right: 1.2 },
           textColor: [15, 23, 42],
           lineColor: [203, 213, 225],
           lineWidth: 0.2,
@@ -2459,16 +2394,16 @@ Každý objekt musí mít klíče:
           overflow: 'ellipsize',
         },
         headStyles: {
-          fillColor: headStylesTheme.fill,
-          textColor: headStylesTheme.text,
+          fillColor: theme.fill,
+          textColor: theme.text,
           fontStyle: 'bold',
-          fontSize: 7.3,
-          lineColor: headStylesTheme.line,
-          lineWidth: 0.25,
+          fontSize: 7.4,
+          lineColor: theme.line,
+          lineWidth: 0.3,
         },
       });
 
-      currentY = doc.lastAutoTable.finalY + 3.5;
+      currentY = doc.lastAutoTable.finalY;
     };
 
     if (useCloudStockInPlan && (activeSection === 'all' || activeSection === 'withdrawals')) {
@@ -2489,7 +2424,7 @@ Každý objekt musí mít klíče:
       });
       if (body.length > 0) {
         body.push([
-          txt('CELKEM ODPIS'),
+          txt('CELKEM K ODPISU'),
           '',
           txt(`${planData.totalStockBarsUsed} ks tyčí`),
           txt(`${formatNum(planData.totalStockNetDeductMeters, 2)} m`),
@@ -2497,7 +2432,7 @@ Každý objekt musí mít klíče:
           txt(`${formatNum(planData.totalStockNetDeductKg, 1)} kg`),
         ]);
       }
-      addSectionToPage(
+      addCompactSection(
         'ODPIS ZE SKLADU (VÝDEJKA)',
         [[txt('PROFIL'), txt('JAKOST'), txt('VZÍT ZE SKLADU'), txt('ODPIS (M)'), txt('ZBYTKY ZPĚT'), txt('HMOTNOST')]],
         body,
@@ -2519,7 +2454,7 @@ Každý objekt musí mít klíče:
       });
       if (body.length > 0) {
         body.push([
-          txt('CELKEM'),
+          txt('CELKEM TYČÍ'),
           '',
           txt(`${planData.totalBuyBars} ks tyčí`),
           txt(`${formatNum(planData.totalBuyMeters, 1)} m`),
@@ -2527,8 +2462,8 @@ Každý objekt musí mít klíče:
           txt(`${formatNum(planData.totalBuyKg, 1)} kg`),
         ]);
       }
-      addSectionToPage(
-        `${useCloudStockInPlan ? 'K NÁKUPU' : 'POTŘEBNÉ TYČE'}  (${planData.transportHint})`,
+      addCompactSection(
+        useCloudStockInPlan ? 'CHYBÍ – K NÁKUPU' : 'PŘEHLED TYČÍ',
         [[txt('PROFIL'), txt('JAKOST'), txt('POČET TYČÍ'), txt('CELKEM M'), txt('ODPAD'), txt('HMOTNOST')]],
         body,
         { fill: [255, 247, 237], text: [154, 52, 18], line: [234, 88, 12] }
@@ -2542,19 +2477,19 @@ Každý objekt musí mít klíče:
       const showNote = planData.hasAnyNote;
 
       const columns = [];
-      if (showSource) columns.push({ header: txt('ZDROJ'), key: 'src', align: 'center', w: 12 });
+      if (showSource) columns.push({ header: txt('ZDROJ'), key: 'src', align: 'center', w: 13 });
       columns.push(
-        { header: txt('TYČ'), key: 'tyc', align: 'center', w: 9 },
-        { header: txt('VYK.'), key: 'vyk', align: 'center', w: 12 },
-        { header: txt('POL.'), key: 'pol', align: 'center', w: 8 },
-        { header: txt('KS'), key: 'ks', align: 'center', w: 7.5 },
+        { header: txt('TYČ'), key: 'tyc', align: 'center', w: 10 },
+        { header: txt('VYK.'), key: 'vyk', align: 'center', w: 13 },
+        { header: txt('POL.'), key: 'pol', align: 'center', w: 9 },
+        { header: txt('KS'), key: 'ks', align: 'center', w: 8 },
         { header: txt('MATERIÁL – DÉLKA (MM)'), key: 'matLen', align: 'center', w: 0 },
         { header: txt('MAT.'), key: 'mat', align: 'center', w: 15 }
       );
       if (showDetail) columns.push({ header: txt('DETAIL'), key: 'detail', align: 'center', w: isLandscape ? 36 : 27 });
-      if (showNote) columns.push({ header: txt('POZNÁMKA'), key: 'note', align: 'left', w: isLandscape ? 36 : 23 });
-      columns.push({ header: txt('HMOTNOST'), key: 'kg', align: 'right', w: 16 });
-      columns.push({ header: txt('OK'), key: 'ok', align: 'center', w: 6.5 });
+      if (showNote) columns.push({ header: txt('POZNÁMKA'), key: 'note', align: 'left', w: isLandscape ? 36 : 24 });
+      columns.push({ header: txt('HMOTNOST'), key: 'kg', align: 'right', w: 17 });
+      columns.push({ header: txt('OK'), key: 'ok', align: 'center', w: 7 });
 
       const fixedSum = columns.reduce((s, c) => s + c.w, 0);
       const flexW = Math.max(30, contentW - fixedSum);
@@ -2569,7 +2504,6 @@ Každý objekt musí mít klíče:
 
       const bodyRows = rows.map((r) => {
         const mInfo = MATERIAL_MAP[r.material] || MATERIAL_MAP.S235JR;
-        const lenLabel = r.extraMm > 0 ? `${r.length} (${r.baseLength}+${r.extraMm})` : String(r.length);
         const cells = [];
         if (showSource) cells.push(txt(r.sourceTag));
         cells.push(
@@ -2577,7 +2511,7 @@ Každý objekt musí mít klíče:
           txt(r.vyk),
           txt(r.pol),
           txt(String(r.ks)),
-          txt(`${r.profile}  –  ${lenLabel}`),
+          txt(`${r.profile}  –  ${r.length}`),
           txt(mInfo.shortLabel)
         );
         if (showDetail) cells.push('');
@@ -2597,20 +2531,19 @@ Každý objekt musí mít klíče:
         })
       );
 
-      if (currentY > pageH - 22) {
+      if (hasAddedSection) currentY += 3.5;
+      if (currentY > pageH - 24) {
         doc.addPage();
         currentY = margin + 2;
       }
 
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(8.0);
+      doc.setFontSize(8.2);
       doc.setTextColor(15, 23, 42);
-      doc.text(txt('ROZPISKA ŘEZÁNÍ – DÍLNA'), margin, currentY + 2.4);
-      currentY += 3.8;
+      doc.text(txt('ROZPISKA ŘEZÁNÍ – DÍLNA'), margin, currentY + 2.8);
+      currentY += 4.2;
 
-      const rowCount = rows.length;
-      const adaptiveFont = rowCount > 40 ? 6.8 : rowCount > 26 ? 7.4 : 7.9;
-      const adaptivePad = rowCount > 40 ? 0.55 : rowCount > 26 ? 0.75 : 0.9;
+      const tightMode = rows.length > (isLandscape ? 24 : 36);
 
       doc.autoTable({
         startY: currentY,
@@ -2620,8 +2553,10 @@ Každý objekt musí mít klíče:
         theme: 'grid',
         styles: {
           font: fontName,
-          fontSize: adaptiveFont,
-          cellPadding: { top: adaptivePad, bottom: adaptivePad, left: 1.0, right: 1.0 },
+          fontSize: tightMode ? 7.2 : 7.8,
+          cellPadding: tightMode
+            ? { top: 0.65, bottom: 0.65, left: 1.0, right: 1.0 }
+            : { top: 0.9, bottom: 0.9, left: 1.1, right: 1.1 },
           textColor: [15, 23, 42],
           lineColor: [203, 213, 225],
           lineWidth: 0.2,
@@ -2634,7 +2569,7 @@ Každý objekt musí mít klíče:
           fontStyle: 'bold',
           fontSize: 7.0,
           lineColor: [15, 23, 42],
-          lineWidth: 0.28,
+          lineWidth: 0.3,
         },
         columnStyles,
         didParseCell: (data) => {
@@ -2667,23 +2602,23 @@ Každý objekt musí mít klíče:
             doc.setDrawColor(rr, gg, bb);
             doc.setLineWidth(0.55);
             const uy = data.cell.y + data.cell.height - 0.7;
-            doc.line(data.cell.x + 1.4, uy, data.cell.x + data.cell.width - 1.4, uy);
+            doc.line(data.cell.x + 1.5, uy, data.cell.x + data.cell.width - 1.5, uy);
           }
 
           if (detailColIdx >= 0 && data.column.index === detailColIdx && r.angleNote) {
             const geom = getAngleGeometry(r.angleNote, r.profile, r.profileOrient);
             if (geom) {
-              const diagW = isLandscape ? 12.5 : 10.5;
-              const diagH = Math.min(3.5, data.cell.height - 0.8);
-              const ox = data.cell.x + data.cell.width - diagW - 0.8;
+              const diagW = isLandscape ? 13 : 11;
+              const diagH = Math.min(3.6, data.cell.height - 0.9);
+              const ox = data.cell.x + data.cell.width - diagW - 1;
               const oy = data.cell.y + (data.cell.height - diagH) / 2;
               const sx = diagW / 80;
               const sy = diagH / 24;
 
               doc.setFont(fontName, 'bold');
-              doc.setFontSize(6.6);
+              doc.setFontSize(6.8);
               doc.setTextColor(15, 23, 42);
-              doc.text(txt(r.angleNote), ox - 0.8, data.cell.y + data.cell.height / 2 + 0.7, { align: 'right' });
+              doc.text(txt(r.angleNote), ox - 1, data.cell.y + data.cell.height / 2 + 0.8, { align: 'right' });
 
               const pTL = [ox + geom.topLeft * sx, oy + 3 * sy];
               const pTR = [ox + geom.topRight * sx, oy + 3 * sy];
@@ -2691,21 +2626,21 @@ Každý objekt musí mít klíče:
               const pBL = [ox + geom.botLeft * sx, oy + 21 * sy];
 
               doc.setDrawColor(15, 23, 42);
-              doc.setLineWidth(0.24);
+              doc.setLineWidth(0.25);
               doc.line(pTL[0], pTL[1], pTR[0], pTR[1]);
               doc.line(pTR[0], pTR[1], pBR[0], pBR[1]);
               doc.line(pBR[0], pBR[1], pBL[0], pBL[1]);
               doc.line(pBL[0], pBL[1], pTL[0], pTL[1]);
 
               doc.setDrawColor(220, 38, 38);
-              doc.setLineWidth(0.38);
+              doc.setLineWidth(0.4);
               if (geom.hasLeftCut) doc.line(pTL[0], pTL[1], pBL[0], pBL[1]);
               if (geom.hasRightCut) doc.line(pTR[0], pTR[1], pBR[0], pBR[1]);
             }
           }
 
           if (data.column.index === okColIdx) {
-            const boxSize = Math.min(2.6, data.cell.height - 0.8);
+            const boxSize = Math.min(2.6, data.cell.height - 0.9);
             const bx = data.cell.x + (data.cell.width - boxSize) / 2;
             const by = data.cell.y + (data.cell.height - boxSize) / 2;
             doc.setDrawColor(100, 116, 139);
@@ -2722,7 +2657,7 @@ Každý objekt musí mít klíče:
       doc.setFont(fontName, 'normal');
       doc.setFontSize(7.2);
       doc.setTextColor(100, 116, 139);
-      doc.text(txt(`RIKVAN Řezný Plán · Strana ${i} / ${pageCount}`), pageW - margin, pageH - 2.6, { align: 'right' });
+      doc.text(txt(`RIKVAN Řezný Plán · Strana ${i} / ${pageCount}`), pageW - margin, pageH - 2.8, { align: 'right' });
     }
 
     return doc;
@@ -2746,7 +2681,7 @@ Každý objekt musí mít klíče:
       if (mode === 'share' && navigator.share && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
         await navigator.share({
           title: `RIKVAN Plán ${orderNumber}`,
-          text: `Zakázka ${orderNumber} · ${planData.totalBuyBars} tyčí (${formatNum(planData.totalBuyKg, 1)} kg)`,
+          text: `Zakázka ${orderNumber} · ${planData.totalPieces} ks (${formatNum(planData.totalNetKg, 1)} kg)`,
           files: [pdfFile],
         });
         showToast('PDF soubor byl předán ke sdílení.');
@@ -2762,7 +2697,7 @@ Každý objekt musí mít klíče:
   };
 
   // ==========================================================================
-  // RENDER: REŽIM TISKU A4 / ROZPISKA DÍLNA (SLOUČENO NA 1 LIST A4)
+  // RENDER: REŽIM TISKU A4 / ROZPISKA DÍLNA (SLOUČENO NA A4 VÝŠKA / ŠÍŘKA)
   // ==========================================================================
 
   if (viewMode === 'report') {
@@ -2784,10 +2719,10 @@ Každý objekt musí mít klíče:
 
             <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
               {[
-                { id: 'all', label: 'Vše (sloučeno A4)' },
-                ...(useCloudStockInPlan ? [{ id: 'withdrawals', label: 'Odpisy ze Skladu' }] : []),
-                { id: 'purchase', label: useCloudStockInPlan ? 'K nákupu' : 'Tyče' },
+                { id: 'all', label: 'Vše na A4' },
                 { id: 'workshop', label: 'Dílna' },
+                ...(useCloudStockInPlan ? [{ id: 'withdrawals', label: 'Odpisy ze Skladu' }] : []),
+                { id: 'purchase', label: useCloudStockInPlan ? 'K nákupu' : 'Přehled tyčí' },
               ].map((t) => (
                 <button
                   key={t.id}
@@ -2849,9 +2784,10 @@ Každý objekt musí mít klíče:
           </div>
         )}
 
-        <div className={`${sheetMaxWidth} mx-auto px-2 sm:px-4 pt-3 print:p-0 print:max-w-none`}>
+        <div className={`${sheetMaxWidth} mx-auto px-2 sm:px-4 pt-4 print:p-0 print:max-w-none`}>
           <div className="bg-white rounded-2xl print:rounded-none border border-slate-200 print:border-0 p-3.5 sm:p-5 print:p-0 shadow-xs print:shadow-none space-y-4">
-            <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
+            {/* Ovládací pruh pro formát A4 a seskupení */}
+            <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -2908,24 +2844,34 @@ Každý objekt musí mít klíče:
               )}
             </div>
 
+            {/* Společná kompaktní hlavička A4 */}
+            <div className="flex flex-wrap items-baseline justify-between gap-2 pb-1.5 border-b-2 border-slate-900">
+              <div className="flex items-baseline gap-3">
+                <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-600">
+                  RIKVAN ŘEZNÝ PLÁN
+                </span>
+                <span className="text-lg font-black text-slate-950">{orderNumber}</span>
+              </div>
+              <span className="text-xs font-semibold text-slate-600">
+                Prořez {kerf} mm · Ořez {trim} mm · Sklad od {stockMin} mm · {todayStr}
+              </span>
+            </div>
+
             {useCloudStockInPlan && (reportTab === 'all' || reportTab === 'withdrawals') && planData.withdrawalGroups.length > 0 && (
-              <div>
-                <div className="flex items-baseline justify-between border-b border-emerald-700 pb-1 mb-2">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-800">
-                    Odpis ze Skladu (Výdejka) · {orderNumber}
-                  </span>
-                  <span className="text-[11px] text-slate-500">{todayStr}</span>
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-800">
+                  Odpisy ze Skladu (Výdejka)
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse">
+                  <table className="w-full text-xs border-collapse border border-slate-300">
                     <thead>
-                      <tr className="border-b border-slate-800 text-[10px] uppercase text-slate-600">
-                        <th className="py-1 px-1.5 text-left">Profil</th>
-                        <th className="py-1 px-1.5 text-center">Jakost</th>
-                        <th className="py-1 px-1.5 text-left">Vzít z regálu</th>
-                        <th className="py-1 px-1.5 text-right">Čistý odpis</th>
-                        <th className="py-1 px-1.5 text-left">Zbytky zpět</th>
-                        <th className="py-1 px-1.5 text-right">Hmotnost</th>
+                      <tr className="bg-emerald-50 border-b border-emerald-700 text-[10px] uppercase text-emerald-900">
+                        <th className="py-1.5 px-2 text-left">Profil</th>
+                        <th className="py-1.5 px-2 text-center">Jakost</th>
+                        <th className="py-1.5 px-2 text-left">Vzít ze skladu</th>
+                        <th className="py-1.5 px-2 text-right">Odpis (m)</th>
+                        <th className="py-1.5 px-2 text-left">Zbytky zpět</th>
+                        <th className="py-1.5 px-2 text-right">Hmotnost</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2933,22 +2879,18 @@ Každý objekt musí mít klíče:
                         const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
                         return (
                           <tr key={g.key} className="border-b border-slate-200">
-                            <td className="py-1 px-1.5 font-bold">{g.profile}</td>
-                            <td className="py-1 px-1.5 text-center font-bold">
-                              <span className="inline-block px-1 border-b-2" style={{ borderBottomColor: mInfo.printUnderline }}>
-                                {mInfo.shortLabel}
-                              </span>
-                            </td>
-                            <td className="py-1 px-1.5 font-semibold">{g.stockTakeSummary}</td>
-                            <td className="py-1 px-1.5 text-right font-black text-emerald-800">
+                            <td className="py-1 px-2 font-bold">{g.profile}</td>
+                            <td className="py-1 px-2 text-center font-bold">{mInfo.shortLabel}</td>
+                            <td className="py-1 px-2">{g.stockTakeSummary}</td>
+                            <td className="py-1 px-2 text-right font-black text-emerald-800">
                               {formatNum(g.stockNetDeductMeters, 2)} m
                             </td>
-                            <td className="py-1 px-1.5 text-slate-600">
+                            <td className="py-1 px-2 text-slate-600">
                               {g.stockReturnRemnants.length > 0
                                 ? g.stockReturnRemnants.map((b) => `${b.stock} mm`).join(', ')
                                 : '0 mm'}
                             </td>
-                            <td className="py-1 px-1.5 text-right font-bold">{formatNum(g.stockNetDeductKg, 1)} kg</td>
+                            <td className="py-1 px-2 text-right font-bold">{formatNum(g.stockNetDeductKg, 1)} kg</td>
                           </tr>
                         );
                       })}
@@ -2959,23 +2901,20 @@ Každý objekt musí mít klíče:
             )}
 
             {(reportTab === 'all' || reportTab === 'purchase') && planData.purchaseGroups.length > 0 && (
-              <div>
-                <div className="flex items-baseline justify-between border-b border-amber-700 pb-1 mb-2">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-amber-800">
-                    {useCloudStockInPlan ? 'K nákupu' : 'Potřebné tyče'} · {orderNumber} ({planData.transportHint})
-                  </span>
-                  <span className="text-[11px] font-bold text-slate-600">{formatNum(planData.totalBuyKg, 1)} kg</span>
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-800">
+                  {useCloudStockInPlan ? 'Chybí – k nákupu' : 'Přehled tyčí'}
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-xs border-collapse">
+                  <table className="w-full text-xs border-collapse border border-slate-300">
                     <thead>
-                      <tr className="border-b border-slate-800 text-[10px] uppercase text-slate-600">
-                        <th className="py-1 px-1.5 text-left">Profil</th>
-                        <th className="py-1 px-1.5 text-center">Jakost</th>
-                        <th className="py-1 px-1.5 text-center">Tyčí</th>
-                        <th className="py-1 px-1.5 text-right">Celkem m</th>
-                        <th className="py-1 px-1.5 text-right">Odpad</th>
-                        <th className="py-1 px-1.5 text-right">Hmotnost</th>
+                      <tr className="bg-amber-50 border-b border-amber-700 text-[10px] uppercase text-amber-900">
+                        <th className="py-1.5 px-2 text-left">Profil</th>
+                        <th className="py-1.5 px-2 text-center">Jakost</th>
+                        <th className="py-1.5 px-2 text-center">Počet tyčí</th>
+                        <th className="py-1.5 px-2 text-right">Celkem m</th>
+                        <th className="py-1.5 px-2 text-right">Odpad</th>
+                        <th className="py-1.5 px-2 text-right">Hmotnost</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2983,21 +2922,24 @@ Každý objekt musí mít klíče:
                         const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
                         return (
                           <tr key={g.key} className="border-b border-slate-200">
-                            <td className="py-1 px-1.5 font-bold">{g.profile}</td>
-                            <td className="py-1 px-1.5 text-center font-bold">
-                              <span className="inline-block px-1 border-b-2" style={{ borderBottomColor: mInfo.printUnderline }}>
-                                {mInfo.shortLabel}
-                              </span>
-                            </td>
-                            <td className="py-1 px-1.5 text-center font-extrabold text-amber-900">
+                            <td className="py-1 px-2 font-bold">{g.profile}</td>
+                            <td className="py-1 px-2 text-center font-bold">{mInfo.shortLabel}</td>
+                            <td className="py-1 px-2 text-center font-extrabold text-amber-900">
                               {g.buyBars.length} ks × {g.selectedBuyLen / 1000} m
                             </td>
-                            <td className="py-1 px-1.5 text-right">{formatNum(g.buyMeters, 1)} m</td>
-                            <td className="py-1 px-1.5 text-right text-slate-600">{formatNum(g.buyScrapPct, 1)} %</td>
-                            <td className="py-1 px-1.5 text-right font-bold">{formatNum(g.buyKg, 1)} kg</td>
+                            <td className="py-1 px-2 text-right">{formatNum(g.buyMeters, 1)} m</td>
+                            <td className="py-1 px-2 text-right text-slate-600">{formatNum(g.buyScrapPct, 1)} %</td>
+                            <td className="py-1 px-2 text-right font-bold">{formatNum(g.buyKg, 1)} kg</td>
                           </tr>
                         );
                       })}
+                      <tr className="bg-amber-50 font-extrabold border-t border-slate-800">
+                        <td colSpan={2} className="py-1 px-2">CELKEM</td>
+                        <td className="py-1 px-2 text-center">{planData.totalBuyBars} ks tyčí</td>
+                        <td className="py-1 px-2 text-right">{formatNum(planData.totalBuyMeters, 1)} m</td>
+                        <td />
+                        <td className="py-1 px-2 text-right">{formatNum(planData.totalBuyKg, 1)} kg</td>
+                      </tr>
                     </tbody>
                   </table>
                 </div>
@@ -3005,19 +2947,10 @@ Každý objekt musí mít klíče:
             )}
 
             {(reportTab === 'all' || reportTab === 'workshop') && (
-              <div>
-                <div className="flex flex-wrap items-baseline justify-between gap-2 pb-1 mb-1.5 border-b-2 border-slate-900">
-                  <div className="flex items-baseline gap-2.5">
-                    <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-600">
-                      ROZPISKA ŘEZÁNÍ – DÍLNA
-                    </span>
-                    <span className="text-base font-black text-slate-950">{orderNumber}</span>
-                  </div>
-                  <span className="text-[11px] font-semibold text-slate-600">
-                    Prořez {kerf} mm · Ořez {trim} mm{planData.pieceExtraMm > 0 ? ` · Přídavek +${planData.pieceExtraMm} mm` : ''} · {todayStr}
-                  </span>
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
+                  Rozpiska řezání – dílna
                 </div>
-
                 <div className="overflow-x-auto">
                   <table
                     className="w-full border-collapse border-t-[1.5px] border-b-[1.5px] border-slate-900 bg-white"
@@ -3026,24 +2959,24 @@ Každý objekt musí mít klíče:
                     <thead>
                       <tr className="border-b-[1.5px] border-slate-900 text-[10px] font-extrabold uppercase tracking-wide text-slate-700">
                         {useCloudStockInPlan && (
-                          <th className="py-1 px-1 text-center whitespace-nowrap border-r border-slate-200">ZDROJ</th>
+                          <th className="py-1 px-1.5 text-center whitespace-nowrap border-r border-slate-200">ZDROJ</th>
                         )}
-                        <th className="py-1 px-1 text-center whitespace-nowrap border-r border-slate-200">TYČ</th>
-                        <th className="py-1 px-1 text-center whitespace-nowrap border-r border-slate-200">VYK.</th>
-                        <th className="py-1 px-1 text-center whitespace-nowrap border-r border-slate-200">POL.</th>
-                        <th className="py-1 px-1 text-center whitespace-nowrap border-r border-slate-200">KS</th>
-                        <th className="py-1 px-1.5 text-center whitespace-nowrap border-r border-slate-200">
+                        <th className="py-1 px-1.5 text-center whitespace-nowrap border-r border-slate-200">TYČ</th>
+                        <th className="py-1 px-1.5 text-center whitespace-nowrap border-r border-slate-200">VYK.</th>
+                        <th className="py-1 px-1.5 text-center whitespace-nowrap border-r border-slate-200">POL.</th>
+                        <th className="py-1 px-1.5 text-center whitespace-nowrap border-r border-slate-200">KS</th>
+                        <th className="py-1 px-2 text-center whitespace-nowrap border-r border-slate-200">
                           MATERIÁL – DÉLKA (MM)
                         </th>
-                        <th className="py-1 px-1 text-center whitespace-nowrap border-r border-slate-200">MAT.</th>
+                        <th className="py-1 px-1.5 text-center whitespace-nowrap border-r border-slate-200">MAT.</th>
                         {planData.hasAnyAngle && (
-                          <th className="py-1 px-1.5 text-center whitespace-nowrap border-r border-slate-200">DETAIL</th>
+                          <th className="py-1 px-2 text-center whitespace-nowrap border-r border-slate-200">DETAIL</th>
                         )}
                         {planData.hasAnyNote && (
-                          <th className="py-1 px-1.5 text-left whitespace-nowrap border-r border-slate-200">POZNÁMKA</th>
+                          <th className="py-1 px-2 text-left whitespace-nowrap border-r border-slate-200">POZNÁMKA</th>
                         )}
-                        <th className="py-1 px-1 text-right whitespace-nowrap border-r border-slate-200">HMOTNOST</th>
-                        <th className="py-1 px-1 text-center whitespace-nowrap">OK</th>
+                        <th className="py-1 px-1.5 text-right whitespace-nowrap border-r border-slate-200">HMOTNOST</th>
+                        <th className="py-1 px-1.5 text-center whitespace-nowrap">OK</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -3070,29 +3003,42 @@ Každý objekt musí mít klíče:
                                 {r.sourceTag}
                               </td>
                             )}
-                            <td className="text-center font-extrabold whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>
+                            <td
+                              className="text-center font-extrabold whitespace-nowrap border-r border-slate-200"
+                              style={{ padding: adaptivePrintSizing.cellPad }}
+                            >
                               {r.tyc}
                             </td>
-                            <td className="text-center whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>
+                            <td
+                              className="text-center whitespace-nowrap border-r border-slate-200"
+                              style={{ padding: adaptivePrintSizing.cellPad }}
+                            >
                               {r.vyk}
                             </td>
-                            <td className="text-center font-bold whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>
+                            <td
+                              className="text-center font-bold whitespace-nowrap border-r border-slate-200"
+                              style={{ padding: adaptivePrintSizing.cellPad }}
+                            >
                               {r.pol}
                             </td>
-                            <td className="text-center font-extrabold whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>
+                            <td
+                              className="text-center font-extrabold whitespace-nowrap border-r border-slate-200"
+                              style={{ padding: adaptivePrintSizing.cellPad }}
+                            >
                               {r.ks}
                             </td>
-                            <td className="text-center whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>
+                            <td
+                              className="text-center whitespace-nowrap border-r border-slate-200"
+                              style={{ padding: adaptivePrintSizing.cellPad }}
+                            >
                               <span className="font-semibold">{r.profile}</span>
                               <span className="mx-1.5 text-slate-400">–</span>
                               <span className="font-black text-[1.06em]">{r.length}</span>
-                              {r.extraMm > 0 && (
-                                <span className="ml-1 text-[0.8em] text-indigo-700 font-bold">
-                                  ({r.baseLength}+{r.extraMm})
-                                </span>
-                              )}
                             </td>
-                            <td className="text-center font-extrabold whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>
+                            <td
+                              className="text-center font-extrabold whitespace-nowrap border-r border-slate-200"
+                              style={{ padding: adaptivePrintSizing.cellPad }}
+                            >
                               <span
                                 className="inline-block px-1 pb-0.5 border-b-[2.5px] leading-tight"
                                 style={{ borderBottomColor: mInfo.printUnderline }}
@@ -3101,21 +3047,34 @@ Každý objekt musí mít klíče:
                               </span>
                             </td>
                             {planData.hasAnyAngle && (
-                              <td className="text-center whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>
+                              <td
+                                className="text-center whitespace-nowrap border-r border-slate-200"
+                                style={{ padding: adaptivePrintSizing.cellPad }}
+                              >
                                 {r.angleNote ? (
                                   <div className="inline-flex items-center justify-center gap-1.5">
-                                    <span className="font-bold text-[0.92em] min-w-[32px] text-right">{r.angleNote}</span>
-                                    <AngleSvgPreview angleNote={r.angleNote} profile={r.profile} profileOrient={r.profileOrient} />
+                                    <span className="font-bold text-[0.92em] min-w-[34px] text-right">{r.angleNote}</span>
+                                    <AngleSvgPreview
+                                      angleNote={r.angleNote}
+                                      profile={r.profile}
+                                      profileOrient={r.profileOrient}
+                                    />
                                   </div>
                                 ) : null}
                               </td>
                             )}
                             {planData.hasAnyNote && (
-                              <td className="text-left whitespace-nowrap border-r border-slate-200 text-slate-700" style={{ padding: adaptivePrintSizing.cellPad }}>
+                              <td
+                                className="text-left whitespace-nowrap border-r border-slate-200 text-slate-700"
+                                style={{ padding: adaptivePrintSizing.cellPad }}
+                              >
                                 {r.note}
                               </td>
                             )}
-                            <td className="text-right font-semibold whitespace-nowrap border-r border-slate-200" style={{ padding: adaptivePrintSizing.cellPad }}>
+                            <td
+                              className="text-right font-semibold whitespace-nowrap border-r border-slate-200"
+                              style={{ padding: adaptivePrintSizing.cellPad }}
+                            >
                               {formatNum(r.rowKg, 1)} kg
                             </td>
                             <td className="text-center whitespace-nowrap" style={{ padding: adaptivePrintSizing.cellPad }}>
@@ -3125,7 +3084,7 @@ Každý objekt musí mít klíče:
                                 onChange={() =>
                                   setCheckedRows((prevMap) => ({ ...prevMap, [r.rowKey]: !prevMap[r.rowKey] }))
                                 }
-                                className="w-3.5 h-3.5 accent-slate-900 cursor-pointer align-middle"
+                                className="w-4 h-4 accent-slate-900 cursor-pointer align-middle"
                               />
                             </td>
                           </tr>
@@ -3133,17 +3092,17 @@ Každý objekt musí mít klíče:
                       })}
 
                       <tr className="border-t-[1.5px] border-slate-900 bg-slate-50 font-extrabold text-slate-900">
-                        <td colSpan={useCloudStockInPlan ? 4 : 3} className="py-1 px-1.5 text-center whitespace-nowrap">
+                        <td colSpan={useCloudStockInPlan ? 4 : 3} className="py-1.5 px-2 text-center whitespace-nowrap">
                           CELKEM
                         </td>
-                        <td className="py-1 px-1 text-center whitespace-nowrap">{planData.totalPieces}</td>
+                        <td className="py-1.5 px-1.5 text-center whitespace-nowrap">{planData.totalPieces}</td>
                         <td
                           colSpan={2 + (planData.hasAnyAngle ? 1 : 0) + (planData.hasAnyNote ? 1 : 0)}
-                          className="py-1 px-1.5 text-left font-semibold text-slate-600 whitespace-nowrap"
+                          className="py-1.5 px-2 text-left font-semibold text-slate-600 whitespace-nowrap"
                         >
                           Délky = vnější rozměr L max
                         </td>
-                        <td className="py-1 px-1 text-right whitespace-nowrap">
+                        <td className="py-1.5 px-1.5 text-right whitespace-nowrap">
                           {formatNum(planData.totalNetKg, 1)} kg
                         </td>
                         <td />
@@ -3203,11 +3162,13 @@ Každý objekt musí mít klíče:
   }
 
   // ==========================================================================
-  // RENDER: HLAVNÍ PŘEHLEDNÝ EDITOR (CHRONOLOGICKÉ USPOŘÁDÁNÍ)
+  // RENDER: HLAVNÍ CHRONOLOGICKÝ EDITOR (ČISTÝ, KOMPAKTNÍ, BEZ SVĚRÁKU A KARET)
   // ==========================================================================
 
+  const anyExpanded = Object.values(expandedItemIds).some(Boolean);
+
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 pb-10">
+    <div className="min-h-screen bg-slate-100 text-slate-900 pb-12">
       {toastMsg && (
         <div className="no-print fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-24px)] max-w-lg">
           <div className="rounded-xl bg-emerald-700 text-white shadow-lg border border-emerald-500/40 px-4 py-2.5 text-xs font-bold flex items-center justify-between gap-2">
@@ -3233,20 +3194,20 @@ Každý objekt musí mít klíče:
         ))}
       </datalist>
 
-      <div className="max-w-5xl mx-auto px-3 sm:px-5 pt-3.5 space-y-3.5">
+      <div className="max-w-5xl mx-auto px-2.5 sm:px-5 pt-3.5 space-y-3.5">
         {/* 1. HORNÍ OKNO: NAČTENÍ SOUBORŮ */}
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3.5 sm:p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-slate-900 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-slate-900 flex items-center justify-center shrink-0 shadow-xs">
                 <svg viewBox="0 0 36 36" className="w-6 h-6">
                   <path d="M9 8h18M9 28h18M18 8v20" stroke="#ffffff" strokeWidth="2.8" strokeLinecap="round" />
                   <line x1="10" y1="22" x2="26" y2="14" stroke="#f97316" strokeWidth="2.4" strokeLinecap="round" />
                 </svg>
               </div>
               <div className="min-w-0">
-                <h1 className="text-base sm:text-lg font-black text-slate-950 truncate">RIKVAN Řezný Plán</h1>
-                <p className="text-[11px] text-slate-500 truncate">
+                <h1 className="text-base sm:text-xl font-black text-slate-950 truncate">RIKVAN Řezný Plán</h1>
+                <p className="text-[11px] sm:text-xs text-slate-500 truncate">
                   Nahrajte výkres nebo kusovník → okamžitý řezný plán tyčí
                 </p>
               </div>
@@ -3268,7 +3229,7 @@ Každý objekt musí mít klíče:
               type="button"
               disabled={isLoadingAi}
               onClick={() => photoInputRef.current?.click()}
-              className="h-10 px-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
+              className="h-11 px-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
             >
               <Camera className="w-4 h-4 shrink-0" />
               <span>Z fotek (i více)</span>
@@ -3277,7 +3238,7 @@ Každý objekt musí mít klíče:
               type="button"
               disabled={isLoadingAi}
               onClick={() => pdfInputRef.current?.click()}
-              className="h-10 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
+              className="h-11 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
             >
               <FileText className="w-4 h-4 shrink-0" />
               <span>Z PDF</span>
@@ -3286,7 +3247,7 @@ Každý objekt musí mít klíče:
               type="button"
               disabled={isLoadingAi}
               onClick={() => excelInputRef.current?.click()}
-              className="h-10 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
+              className="h-11 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
             >
               <FileSpreadsheet className="w-4 h-4 shrink-0" />
               <span>Z Excelu</span>
@@ -3295,7 +3256,7 @@ Každý objekt musí mít klíče:
               type="button"
               disabled={isLoadingAi}
               onClick={() => dxfInputRef.current?.click()}
-              className="h-10 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
+              className="h-11 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition"
             >
               <Compass className="w-4 h-4 shrink-0 text-amber-400" />
               <span>AutoCAD (DXF)</span>
@@ -3312,18 +3273,18 @@ Každý objekt musí mít klíče:
               />
               <span>Připojovat další fotky / listy k seznamu (nemazat stávající)</span>
             </label>
-            <span className="text-[11px] text-slate-400">Nová rozpiska automaticky vynuluje přídavek na 0 mm</span>
+            <span className="text-[11px] text-slate-400">V galerii lze vybrat i více fotek najednou</span>
           </div>
 
           {isLoadingAi && (
-            <div className="rounded-xl bg-indigo-50 border border-indigo-200 px-3 py-2 text-xs font-bold text-indigo-800 flex items-center gap-2">
+            <div className="rounded-xl bg-indigo-50 border border-indigo-200 px-3.5 py-2.5 text-xs font-bold text-indigo-800 flex items-center gap-2">
               <Loader2 className="w-4 h-4 animate-spin shrink-0" />
               <span>{loadingMsg || 'Analyzuji dokument...'}</span>
             </div>
           )}
 
           {errorMsg && (
-            <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-800 flex items-start justify-between gap-2">
+            <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-semibold text-rose-800 flex items-start justify-between gap-2">
               <div className="flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                 <span>{errorMsg}</span>
@@ -3335,26 +3296,27 @@ Každý objekt musí mít klíče:
           )}
         </div>
 
-        {/* 2. PARAMETRY ZAKÁZKY A PILY (BEZ SVĚRÁKU CNC, OKAMŽITÝ PŘEPOČET DO ŘEZU) */}
+        {/* 2. PARAMETRY PILY (BEZ SVĚRÁKU, OKAMŽITÝ PŘEPOČET DO ŘEZŮ) */}
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3.5 sm:p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-slate-900">
               <Sliders className="w-4 h-4 text-indigo-600" />
-              <h2 className="text-sm font-extrabold">Parametry pily a zakázky</h2>
+              <h2 className="text-sm font-extrabold">Parametry pily</h2>
             </div>
-            <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-xs text-slate-600">
               <input
                 type="checkbox"
                 checked={addReserve}
                 onChange={(e) => setAddReserve(e.target.checked)}
-                className="w-3.5 h-3.5 rounded accent-indigo-600"
+                className="w-4 h-4 rounded accent-indigo-600"
               />
               <span>Rezerva (+1 nejdelší kus)</span>
             </label>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end">
-            <div className="col-span-2 sm:col-span-4">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-end">
+            <div className="lg:col-span-4">
               <label className="block text-[10px] font-extrabold uppercase tracking-wide text-slate-500 mb-1">
                 Číslo zakázky
               </label>
@@ -3367,63 +3329,64 @@ Každý objekt musí mít klíče:
               />
             </div>
 
-            {[
-              { label: 'PROŘEZ', val: kerf, set: setKerf },
-              { label: 'OŘEZ ČELA', val: trim, set: setTrim },
-              { label: 'PŘÍDAVEK / KS', val: extra, set: setExtra },
-              { label: 'SKLAD OD', val: stockMin, set: setStockMin },
-            ].map((f) => (
-              <div key={f.label} className="col-span-1 sm:col-span-2">
-                <label className="block text-[10px] font-extrabold uppercase text-slate-500 mb-1">{f.label}</label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    min="0"
-                    value={f.val}
-                    onChange={(e) => f.set(e.target.value)}
-                    className="w-full h-9 pl-2.5 pr-7 rounded-xl bg-white border border-slate-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                  <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-semibold">
-                    mm
-                  </span>
+            <div className="lg:col-span-8 grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {[
+                { label: 'PROŘEZ', val: kerf, set: setKerf },
+                { label: 'OŘEZ ČELA', val: trim, set: setTrim },
+                { label: 'PŘÍDAVEK', val: extra, set: setExtra },
+                { label: 'SKLAD OD', val: stockMin, set: setStockMin },
+              ].map((f) => (
+                <div key={f.label}>
+                  <label className="block text-[10px] font-extrabold uppercase text-slate-500 mb-1">{f.label}</label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min="0"
+                      value={f.val}
+                      onChange={(e) => f.set(e.target.value)}
+                      className="w-full h-9 pl-2.5 pr-7 rounded-xl bg-white border border-slate-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 font-semibold">
+                      mm
+                    </span>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
 
           {/* 3. RUČNÍ TLAČÍTKO: ZKONTROLOVAT SKLAD */}
           <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
             {!useCloudStockInPlan ? (
-              <>
-                <span className="text-xs text-slate-500">
-                  Řezný plán jede v čistém režimu (bez skladu).
-                </span>
-                <button
-                  type="button"
-                  disabled={cloudStatus === 'loading'}
-                  onClick={() => fetchCloudStockOnDemand()}
-                  className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition"
-                >
-                  {cloudStatus === 'loading' ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Database className="w-4 h-4" />
-                  )}
-                  <span>Zkontrolovat sklad</span>
-                </button>
-              </>
+              <button
+                type="button"
+                disabled={cloudStatus === 'loading'}
+                onClick={() => fetchCloudStockOnDemand()}
+                className="w-full sm:w-auto h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-xs transition"
+              >
+                {cloudStatus === 'loading' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Database className="w-4 h-4" />
+                )}
+                <span>Zkontrolovat sklad</span>
+              </button>
             ) : (
-              <>
-                <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                  {cloudStatusMsg || 'Sklad aktivní'}
-                </span>
+              <div className="w-full flex flex-wrap items-center justify-between gap-2 bg-emerald-50/80 border border-emerald-200 rounded-xl px-3 py-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <Database className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span className="font-extrabold text-emerald-900">{cloudStatusMsg || 'Sklad aktivní'}</span>
+                  <span className="text-emerald-800">
+                    · Ze skladu: <strong>{formatNum(planData.totalStockNetDeductMeters, 2)} m</strong> ({planData.totalStockBarsUsed} tyčí)
+                  </span>
+                </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     disabled={cloudStatus === 'loading'}
                     onClick={() => fetchCloudStockOnDemand()}
-                    className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-bold inline-flex items-center gap-1"
-                    title="Obnovit Sklad z Disku Google"
+                    className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-emerald-300 text-emerald-900 text-xs font-bold inline-flex items-center gap-1"
+                    title="Znovu načíst stav Skladu"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${cloudStatus === 'loading' ? 'animate-spin' : ''}`} />
                     <span>Obnovit</span>
@@ -3436,66 +3399,54 @@ Každý objekt musí mít klíče:
                     Zrušit sklad
                   </button>
                 </div>
-              </>
+              </div>
             )}
           </div>
         </div>
 
-        {/* 4. HLAVNÍ SEKCE: ŘEZNÝ PLÁN TYČÍ (PO ZAPNUTÍ SKLADU TAKÉ ODPISY A K NÁKUPU) */}
+        {/* 4. HLAVNÍ SEKCE: ŘEZNÝ PLÁN TYČÍ (BEZ SOUČTU TYČÍ, PŘI SKLADU I ODPISY) */}
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
           <div className="p-3 sm:p-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
-            {useCloudStockInPlan ? (
-              <div className="inline-flex flex-wrap bg-slate-200/70 p-1 rounded-xl gap-1">
-                <button
-                  type="button"
-                  onClick={() => setActivePreviewTab('plan')}
-                  className={`h-8 px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition ${
-                    activePreviewTab === 'plan'
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'text-slate-700 hover:text-slate-950'
-                  }`}
-                >
-                  <Scissors className="w-3.5 h-3.5" />
-                  <span>Řezný plán tyčí ({planData.groups.length})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActivePreviewTab('withdrawals')}
-                  className={`h-8 px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition ${
-                    activePreviewTab === 'withdrawals'
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-700 hover:text-slate-950'
-                  }`}
-                >
-                  <ClipboardList className="w-3.5 h-3.5" />
-                  <span>Odpisy ({planData.withdrawalGroups.length})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActivePreviewTab('purchase')}
-                  className={`h-8 px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition ${
-                    activePreviewTab === 'purchase'
-                      ? 'bg-amber-600 text-white shadow-xs'
-                      : 'text-slate-700 hover:text-slate-950'
-                  }`}
-                >
-                  <ShoppingCart className="w-3.5 h-3.5" />
-                  <span>K nákupu ({planData.purchaseGroups.length})</span>
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 text-slate-900">
-                <Scissors className="w-4 h-4 text-indigo-600" />
-                <h2 className="text-sm font-extrabold">
-                  Řezný plán tyčí ({planData.groups.length})
-                </h2>
-              </div>
-            )}
+            <div className="flex items-center gap-1.5">
+              {useCloudStockInPlan ? (
+                <div className="inline-flex bg-slate-200/70 p-1 rounded-xl gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setActivePreviewTab('plan')}
+                    className={`h-8 px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition ${
+                      activePreviewTab === 'plan'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-700 hover:text-slate-950'
+                    }`}
+                  >
+                    <Scissors className="w-3.5 h-3.5" />
+                    <span>Řezný plán tyčí ({planData.groups.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActivePreviewTab('withdrawals')}
+                    className={`h-8 px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition ${
+                      activePreviewTab === 'withdrawals'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-slate-700 hover:text-slate-950'
+                    }`}
+                  >
+                    <ClipboardList className="w-3.5 h-3.5" />
+                    <span>Odpisy ze Skladu ({planData.withdrawalGroups.length})</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 text-slate-900">
+                  <Scissors className="w-4 h-4 text-indigo-600" />
+                  <h2 className="text-sm font-extrabold">Řezný plán tyčí ({planData.groups.length})</h2>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
               onClick={() => {
-                setReportTab('all');
+                setReportTab('workshop');
                 setViewMode('report');
               }}
               className="h-9 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
@@ -3517,9 +3468,9 @@ Každý objekt musí mít klíče:
             </div>
           )}
 
-          {/* HLAVNÍ POHLED: ŘEZNÝ PLÁN TYČÍ */}
-          {(!useCloudStockInPlan || activePreviewTab === 'plan') && (
-            <div className="p-3.5 space-y-3">
+          {/* ŘEZNÝ PLÁN TYČÍ */}
+          {activePreviewTab === 'plan' && (
+            <div className="p-3 sm:p-4 space-y-3">
               {planData.groups.length === 0 ? (
                 <div className="text-center py-6 text-xs text-slate-500">
                   Zadejte položky k řezání níže nebo nahrajte výkres nahoře.
@@ -3537,17 +3488,7 @@ Každý objekt musí mít klíče:
                             {mInfo.shortLabel}
                           </span>
                           <span className="text-xs text-slate-500">
-                            {formatNum(g.kgPerM, 2)} kg/m
-                            {useCloudStockInPlan ? (
-                              <>
-                                {' '}· Sklad: <strong className="text-emerald-700">{g.usedStockBars.length}</strong> · Nákup:{' '}
-                                <strong className="text-amber-700">{g.buyBars.length}</strong>
-                              </>
-                            ) : (
-                              <>
-                                {' '}· <strong className="text-slate-800">{g.buyBars.length} ks × {g.selectedBuyLen / 1000} m</strong> ({formatNum(g.buyKg, 1)} kg)
-                              </>
-                            )}
+                            {formatNum(g.kgPerM, 2)} kg/m · {formatNum(g.netKg, 1)} kg
                           </span>
                         </div>
 
@@ -3579,7 +3520,7 @@ Každý objekt musí mít klíče:
                       <div className="space-y-2.5">
                         {g.bars.map((bar) => {
                           const isFromStock = useCloudStockInPlan && bar.source === 'stock';
-                          const trimMm = isFromStock ? bar.appliedTrim : bar.appliedTrim;
+                          const appliedTrim = bar.appliedTrim ?? toNum(trim, 0);
                           return (
                             <div key={`${bar.source}-${bar.index}`} className="space-y-1">
                               <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
@@ -3610,15 +3551,15 @@ Každý objekt musí mít klíče:
                               </div>
 
                               <div className="w-full h-7 rounded-lg bg-slate-200 overflow-hidden flex border border-slate-300">
-                                {trimMm > 0 && (
+                                {appliedTrim > 0 && (
                                   <div
-                                    style={{ width: `${Math.max(0.6, (trimMm / bar.actualLength) * 100)}%` }}
+                                    style={{ width: `${Math.min(10, (appliedTrim / bar.actualLength) * 100)}%` }}
                                     className="bg-amber-400 h-full shrink-0"
-                                    title={`Ořez čela ${trimMm} mm`}
+                                    title={`Ořez čela ${appliedTrim} mm`}
                                   />
                                 )}
                                 {bar.cuts.map((c, idx) => {
-                                  const pct = Math.min(100, (c.cutLength / bar.actualLength) * 100);
+                                  const pct = Math.min(100, (c.length / bar.actualLength) * 100);
                                   return (
                                     <div
                                       key={idx}
@@ -3626,11 +3567,9 @@ Každý objekt musí mít klíče:
                                       className={`h-full border-r border-white/80 text-white text-[10px] font-extrabold flex items-center justify-center overflow-hidden px-0.5 ${
                                         isFromStock ? 'bg-emerald-700' : 'bg-indigo-700'
                                       }`}
-                                      title={`Pol. ${c.position || idx + 1}: ${c.cutLength} mm${
-                                        c.extraMm > 0 ? ` (${c.length}+${c.extraMm})` : ''
-                                      }`}
+                                      title={`Pol. ${c.position || idx + 1}: ${c.length} mm`}
                                     >
-                                      {pct > 6 ? c.cutLength : ''}
+                                      {pct > 6 ? c.length : ''}
                                     </div>
                                   );
                                 })}
@@ -3647,14 +3586,9 @@ Každý objekt musí mít klíče:
                               </div>
 
                               <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
+                                <span>Kusy: {bar.cuts.map((c) => `${c.length} mm`).join(' + ')}</span>
                                 <span>
-                                  Kusy:{' '}
-                                  {bar.cuts
-                                    .map((c) => (c.extraMm > 0 ? `${c.cutLength} mm (${c.length}+${c.extraMm})` : `${c.cutLength} mm`))
-                                    .join(' + ')}
-                                </span>
-                                <span>
-                                  Ořez: {trimMm} mm · Prořez: {kerf} mm ({bar.cutCount} řezů)
+                                  Ořez {appliedTrim} mm · Prořez {kerf} mm ({bar.cutCount} řezů)
                                 </span>
                               </div>
                             </div>
@@ -3668,13 +3602,13 @@ Každý objekt musí mít klíče:
             </div>
           )}
 
-          {/* ZÁLOŽKA ODPISŮ (JEN PO KONTROLE SKLADU) */}
+          {/* NÁHLED ODPISŮ ZE SKLADU (POUZE PO KLIKNUTÍ NA ZKONTROLOVAT SKLAD) */}
           {useCloudStockInPlan && activePreviewTab === 'withdrawals' && (
-            <div className="p-3.5 space-y-3">
+            <div className="p-3.5 sm:p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-extrabold text-slate-900">
-                    Materiál nalezený na Skladu – připraveno k odpisu v metrech
+                    Materiál nalezený na Skladu – k odpisu v metrech
                   </h2>
                   <p className="text-[11px] text-slate-500">
                     Sklad na Disku Google se upraví až po kliknutí na tlačítko „Odepsat ze Skladu na Disku“.
@@ -3689,7 +3623,7 @@ Každý objekt musí mít klíče:
                     className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-40 border border-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5"
                   >
                     {copiedType === 'withdrawals' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedType === 'withdrawals' ? 'Zkopírováno' : 'Kopírovat výdejku'}</span>
+                    <span>{copiedType === 'withdrawals' ? 'Zkopírováno' : 'Kopírovat'}</span>
                   </button>
 
                   <button
@@ -3714,9 +3648,9 @@ Každý objekt musí mít klíče:
                     <thead>
                       <tr className="border-b border-slate-200 text-[10px] font-extrabold uppercase text-slate-400">
                         <th className="py-2 px-2 text-left">Profil &amp; Jakost</th>
-                        <th className="py-2 px-2 text-left">Vzít ze Skladu (tyče)</th>
-                        <th className="py-2 px-2 text-right">Čistý odpis (m)</th>
-                        <th className="py-2 px-2 text-left">Zbytek zpět na sklad</th>
+                        <th className="py-2 px-2 text-left">Vzít ze Skladu</th>
+                        <th className="py-2 px-2 text-right">Odpis (m)</th>
+                        <th className="py-2 px-2 text-left">Zbytek zpět</th>
                         <th className="py-2 px-2 text-right">Hmotnost</th>
                       </tr>
                     </thead>
@@ -3727,26 +3661,20 @@ Každý objekt musí mít klíče:
                           <tr key={g.key} className="border-b border-slate-100">
                             <td className="py-2 px-2">
                               <div className="font-extrabold text-slate-900">{g.profile}</div>
-                              <span className={`inline-block mt-0.5 px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${mInfo.badgeClass}`}>
+                              <span className={`inline-block mt-0.5 px-1.5 py-0.5 rounded border text-[10px] font-extrabold ${mInfo.badgeClass}`}>
                                 {mInfo.shortLabel}
                               </span>
                             </td>
                             <td className="py-2 px-2 font-bold text-slate-800">{g.stockTakeSummary}</td>
-                            <td className="py-2 px-2 text-right">
-                              <span className="inline-block px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-black text-xs">
-                                -{formatNum(g.stockNetDeductMeters, 2)} m
-                              </span>
+                            <td className="py-2 px-2 text-right font-black text-emerald-800 whitespace-nowrap">
+                              -{formatNum(g.stockNetDeductMeters, 2)} m
                             </td>
                             <td className="py-2 px-2 text-xs text-slate-600">
-                              {g.stockReturnRemnants.length > 0 ? (
-                                <span className="font-semibold text-emerald-700">
-                                  +{g.stockReturnRemnants.map((b) => `${b.stock} mm`).join(', ')}
-                                </span>
-                              ) : (
-                                <span className="text-slate-400">0 mm</span>
-                              )}
+                              {g.stockReturnRemnants.length > 0
+                                ? g.stockReturnRemnants.map((b) => `+${b.stock} mm`).join(', ')
+                                : '0 mm'}
                             </td>
-                            <td className="py-2 px-2 text-right font-extrabold text-slate-900">
+                            <td className="py-2 px-2 text-right font-extrabold text-slate-900 whitespace-nowrap">
                               {formatNum(g.stockNetDeductKg, 1)} kg
                             </td>
                           </tr>
@@ -3754,12 +3682,12 @@ Každý objekt musí mít klíče:
                       })}
                       <tr className="bg-emerald-50/70 font-extrabold text-slate-900">
                         <td className="py-2 px-2">CELKEM ODPIS</td>
-                        <td className="py-2 px-2">{planData.totalStockBarsUsed} ks tyčí</td>
+                        <td className="py-2 px-2">{planData.totalStockBarsUsed} tyčí</td>
                         <td className="py-2 px-2 text-right text-emerald-800">
                           -{formatNum(planData.totalStockNetDeductMeters, 2)} m
                         </td>
                         <td className="py-2 px-2 text-xs text-emerald-800">
-                          +{planData.totalStockRemnantsReturnCount} ks zbytků
+                          +{planData.totalStockRemnantsReturnCount} ks ({formatNum(planData.totalStockRemnantsReturnMeters, 2)} m)
                         </td>
                         <td className="py-2 px-2 text-right text-emerald-900">
                           {formatNum(planData.totalStockNetDeductKg, 1)} kg
@@ -3771,115 +3699,25 @@ Každý objekt musí mít klíče:
               )}
             </div>
           )}
-
-          {/* ZÁLOŽKA K NÁKUPU (JEN PO KONTROLE SKLADU) */}
-          {useCloudStockInPlan && activePreviewTab === 'purchase' && (
-            <div className="p-3.5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-950 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl">
-                  <Truck className="w-4 h-4 text-amber-700" />
-                  <span>{planData.transportHint}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={planData.purchaseGroups.length === 0}
-                    onClick={copyPurchaseSummary}
-                    className="h-9 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white text-xs font-bold inline-flex items-center gap-1.5"
-                  >
-                    {copiedType === 'purchase' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedType === 'purchase' ? 'Zkopírováno' : 'Kopírovat nákup'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={planData.purchaseGroups.length === 0}
-                    onClick={exportPurchaseCsv}
-                    className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-40 border border-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>CSV</span>
-                  </button>
-                </div>
-              </div>
-
-              {planData.purchaseGroups.length === 0 ? (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-center text-xs font-bold text-emerald-800">
-                  Všechny položky zakázky jsou pokryty ze Skladu – není potřeba nic dokupovat!
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs sm:text-sm border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-[10px] font-extrabold uppercase text-slate-400">
-                        <th className="py-2 px-2 text-left">Profil &amp; Jakost</th>
-                        <th className="py-2 px-2 text-left">Délka tyče</th>
-                        <th className="py-2 px-2 text-center">Objednat</th>
-                        <th className="py-2 px-2 text-right">Celkem m</th>
-                        <th className="py-2 px-2 text-right">Hmotnost</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {planData.purchaseGroups.map((g) => {
-                        const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
-                        return (
-                          <tr key={g.key} className="border-b border-slate-100">
-                            <td className="py-2 px-2">
-                              <div className="font-extrabold text-slate-900">{g.profile}</div>
-                              <span className={`inline-block mt-0.5 px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${mInfo.badgeClass}`}>
-                                {mInfo.shortLabel}
-                              </span>
-                            </td>
-                            <td className="py-2 px-2">
-                              <div className="inline-flex bg-slate-100 border border-slate-200 p-0.5 rounded-lg gap-0.5">
-                                {g.commercialOptions.map((opt) => (
-                                  <button
-                                    key={opt.barLengthMm}
-                                    type="button"
-                                    disabled={opt.oversizeCount > 0}
-                                    onClick={() => setGroupBarLengths((p) => ({ ...p, [g.key]: opt.barLengthMm }))}
-                                    className={`h-7 px-2 rounded-md text-[11px] font-bold transition disabled:opacity-35 ${
-                                      g.selectedBuyLen === opt.barLengthMm
-                                        ? 'bg-indigo-600 text-white'
-                                        : 'text-slate-600 hover:text-slate-900'
-                                    }`}
-                                  >
-                                    {opt.barLengthMm / 1000}m ({opt.barCount})
-                                  </button>
-                                ))}
-                              </div>
-                            </td>
-                            <td className="py-2 px-2 text-center">
-                              <span className="inline-block px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-extrabold text-xs whitespace-nowrap">
-                                {g.buyBars.length} ks × {g.selectedBuyLen / 1000} m
-                              </span>
-                            </td>
-                            <td className="py-2 px-2 text-right font-semibold">{formatNum(g.buyMeters, 1)} m</td>
-                            <td className="py-2 px-2 text-right font-extrabold">{formatNum(g.buyKg, 1)} kg</td>
-                          </tr>
-                        );
-                      })}
-                      <tr className="bg-amber-50/70 font-extrabold text-slate-900">
-                        <td colSpan={2} className="py-2 px-2">CELKEM K NÁKUPU</td>
-                        <td className="py-2 px-2 text-center text-amber-900">{planData.totalBuyBars} ks tyčí</td>
-                        <td className="py-2 px-2 text-right text-amber-900">{formatNum(planData.totalBuyMeters, 1)} m</td>
-                        <td className="py-2 px-2 text-right text-amber-950">{formatNum(planData.totalBuyKg, 1)} kg</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
         </div>
 
-        {/* 5. KOMPAKTNÍ SEZNAM POŽADOVANÝCH KUSŮ (VÝKRES / POL. / KS / PROFIL / DÉLKA + VYSOUVACÍ LIŠTA NA KLIK) */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3.5 sm:p-4 space-y-2.5">
+        {/* 5. KOMPAKTNÍ SEZNAM POŽADOVANÝCH KUSŮ S VYSOUVACÍ LIŠTOU NA KLIK */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-3 sm:p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Package className="w-4 h-4 text-indigo-600" />
-              <h2 className="text-sm font-extrabold text-slate-900">Požadované kusy ({items.length})</h2>
+              <h2 className="text-sm font-extrabold text-slate-900">Položky ({items.length})</h2>
             </div>
             <div className="flex items-center gap-1.5">
+              {items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => toggleAllItemsExpanded(!anyExpanded)}
+                  className="h-8 px-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-[11px] font-bold transition"
+                >
+                  {anyExpanded ? 'Sbalit vše' : 'Rozbalit vše'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={addItem}
@@ -3904,148 +3742,97 @@ Každý objekt musí mít klíče:
               Seznam je prázdný. Nahrajte výkres/PDF/Excel nahoře nebo klikněte na <strong>+ Přidat kus</strong>.
             </div>
           ) : (
-            <div className="border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-200">
-              {/* Záhlaví kompaktní tabulky */}
-              <div className="grid grid-cols-12 gap-1.5 bg-slate-100 px-2 py-1.5 text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
-                <div className="col-span-2">Výkres</div>
-                <div className="col-span-1 text-center">Pol.</div>
-                <div className="col-span-2 sm:col-span-1 text-center">Ks</div>
-                <div className="col-span-4 sm:col-span-5">Profil</div>
-                <div className="col-span-2 text-right">Délka (mm)</div>
-                <div className="col-span-1 text-center">Det.</div>
+            <div className="space-y-1.5">
+              {/* Kompaktní hlavička sloupců */}
+              <div className="grid grid-cols-[minmax(44px,1.1fr)_minmax(34px,0.7fr)_minmax(36px,0.7fr)_minmax(96px,2.3fr)_minmax(58px,1.2fr)_30px] gap-1 sm:gap-2 px-2 text-[10px] font-extrabold uppercase tracking-wide text-slate-400">
+                <div>Výkres</div>
+                <div className="text-center">Pol.</div>
+                <div className="text-center">Ks</div>
+                <div>Profil</div>
+                <div className="text-right">Délka mm</div>
+                <div />
               </div>
 
               {items.map((item) => {
-                const isOpen = Boolean(expandedItemIds[item.id]);
                 const matInfo = MATERIAL_MAP[item.material] || MATERIAL_MAP.S235JR;
                 const orientOptions = getProfileOrientations(item.profile);
                 const activeOrient = resolveProfileOrient(item.profile, item.profileOrient);
-                const cov = planData.itemCoverage[item.id] || { totalQty: 0, fromStock: 0, toBuy: 0 };
+                const isExpanded = Boolean(expandedItemIds[item.id]);
                 const hasExtraDetails = Boolean(item.angleNote || item.note || item.material !== 'S235JR');
-
-                let stockDot = null;
-                if (useCloudStockInPlan && cov.totalQty > 0) {
-                  if (cov.toBuy === 0 && cov.fromStock > 0) {
-                    stockDot = <span title="Skladem" className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />;
-                  } else if (cov.fromStock > 0) {
-                    stockDot = <span title="Částečně sklad / nákup" className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />;
-                  } else {
-                    stockDot = <span title="K nákupu" className="w-2 h-2 rounded-full bg-orange-500 shrink-0" />;
-                  }
-                }
+                const cov = planData.itemCoverage[item.id] || { totalQty: 0, fromStock: 0, toBuy: 0 };
 
                 return (
-                  <div key={item.id} className="bg-white">
-                    {/* HLAVNÍ KOMPAKTNÍ 1ŘÁDKOVÁ POLOŽKA */}
-                    <div className="grid grid-cols-12 gap-1.5 items-center px-2 py-1.5 hover:bg-slate-50/70">
-                      <div className="col-span-2 flex items-center gap-1 min-w-0">
-                        {stockDot}
-                        <input
-                          type="text"
-                          value={item.drawing}
-                          onChange={(e) => updateItem(item.id, 'drawing', e.target.value)}
-                          placeholder="V-01"
-                          aria-label="Výkres"
-                          className="w-full h-8 px-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                        />
-                      </div>
-
-                      <div className="col-span-1">
-                        <input
-                          type="text"
-                          value={item.position}
-                          onChange={(e) => updateItem(item.id, 'position', e.target.value)}
-                          placeholder="1"
-                          aria-label="Položka"
-                          className="w-full h-8 px-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-center text-slate-800 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                        />
-                      </div>
-
-                      <div className="col-span-2 sm:col-span-1">
-                        <input
-                          type="number"
-                          min="1"
-                          value={item.qty}
-                          onChange={(e) => updateItem(item.id, 'qty', e.target.value)}
-                          aria-label="Počet kusů"
-                          className="w-full h-8 px-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold text-center text-slate-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                        />
-                      </div>
-
-                      <div className="col-span-4 sm:col-span-5">
-                        <input
-                          type="text"
-                          list="rikvan-profiles-list"
-                          value={item.profile}
-                          onChange={(e) => updateItem(item.id, 'profile', e.target.value)}
-                          placeholder="IPE 140"
-                          aria-label="Profil"
-                          className="w-full h-8 px-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                        />
-                      </div>
-
-                      <div className="col-span-2">
-                        <input
-                          type="number"
-                          value={item.length}
-                          onChange={(e) => updateItem(item.id, 'length', e.target.value)}
-                          aria-label="Délka v mm"
-                          className="w-full h-8 px-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-black text-right text-indigo-700 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                        />
-                      </div>
-
-                      <div className="col-span-1 flex items-center justify-center">
-                        <button
-                          type="button"
-                          onClick={() => toggleItemExpanded(item.id)}
-                          title={isOpen ? 'Skrýt detail položky' : 'Rozbalit jakost, úhel a poznámku'}
-                          className={`relative h-8 w-8 rounded-lg border flex items-center justify-center transition ${
-                            isOpen
-                              ? 'bg-indigo-600 border-indigo-600 text-white'
-                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
-                          }`}
-                        >
-                          {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                          {!isOpen && hasExtraDetails && (
-                            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-indigo-500" />
-                          )}
-                        </button>
-                      </div>
+                  <div
+                    key={item.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/60 overflow-hidden transition"
+                    style={{ borderLeftWidth: '4px', borderLeftColor: matInfo.rowAccent }}
+                  >
+                    {/* HLAVNÍ KOMPAKTNÍ 1 ŘÁDEK: Výkres | Pol. | Ks | Profil | Délka | ▼ */}
+                    <div className="grid grid-cols-[minmax(44px,1.1fr)_minmax(34px,0.7fr)_minmax(36px,0.7fr)_minmax(96px,2.3fr)_minmax(58px,1.2fr)_30px] gap-1 sm:gap-2 items-center p-1.5">
+                      <input
+                        type="text"
+                        value={item.drawing}
+                        onChange={(e) => updateItem(item.id, 'drawing', e.target.value)}
+                        placeholder="V-01"
+                        className="w-full h-8 px-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                      <input
+                        type="text"
+                        value={item.position}
+                        onChange={(e) => updateItem(item.id, 'position', e.target.value)}
+                        placeholder="1"
+                        className="w-full h-8 px-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-center text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                      <input
+                        type="number"
+                        min="1"
+                        value={item.qty}
+                        onChange={(e) => updateItem(item.id, 'qty', e.target.value)}
+                        className="w-full h-8 px-1 rounded-lg bg-white border border-slate-200 text-xs font-extrabold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                      <input
+                        type="text"
+                        list="rikvan-profiles-list"
+                        value={item.profile}
+                        onChange={(e) => updateItem(item.id, 'profile', e.target.value)}
+                        placeholder="IPE 140"
+                        className="w-full h-8 px-2 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                      <input
+                        type="number"
+                        value={item.length}
+                        onChange={(e) => updateItem(item.id, 'length', e.target.value)}
+                        className="w-full h-8 px-1.5 rounded-lg bg-white border border-slate-200 text-xs font-black text-right text-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => toggleItemExpanded(item.id)}
+                        title={isExpanded ? 'Sbalit detail' : 'Rozbalit materiál, úhly a poznámku'}
+                        className={`relative h-8 w-7.5 rounded-lg border flex items-center justify-center transition ${
+                          isExpanded
+                            ? 'bg-indigo-600 border-indigo-600 text-white'
+                            : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                        }`}
+                      >
+                        {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        {!isExpanded && hasExtraDetails && (
+                          <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-indigo-500" />
+                        )}
+                      </button>
                     </div>
 
-                    {/* VYSOUVACÍ LIŠTA NA KLIK (JAKOST, ÚHEL, NÁHLED, POZNÁMKA, SMAZAT) */}
-                    {isOpen && (
-                      <div className="px-3 py-2.5 bg-slate-50 border-t border-slate-200 space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${matInfo.badgeClass}`}>
-                              {matInfo.shortLabel}
-                            </span>
-                            {useCloudStockInPlan && cov.totalQty > 0 && (
-                              <span className="text-[11px] font-bold text-slate-600">
-                                Sklad: {cov.fromStock} ks · Nákup: {cov.toBuy} ks
-                              </span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => removeItem(item.id)}
-                            className="h-7 px-2.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 text-[11px] font-bold inline-flex items-center gap-1"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Smazat položku
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <div>
+                    {/* VYSOUVACÍ LIŠTA NA KLIK (MATERIÁL, ÚHEL, POZNÁMKA, ČSN NÁHLED, SMAZÁNÍ) */}
+                    {isExpanded && (
+                      <div className="px-2.5 pb-2.5 pt-2 border-t border-slate-200/80 bg-white space-y-2.5">
+                        <div className="flex flex-wrap items-end justify-between gap-2">
+                          <div className="flex-1 min-w-[180px]">
                             <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">
                               Druh materiálu (jakost)
                             </label>
                             <select
                               value={item.material}
                               onChange={(e) => updateItem(item.id, 'material', e.target.value)}
-                              className="w-full h-8 px-2 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-900"
+                              className="w-full h-8 px-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                             >
                               {MATERIALS.map((m) => (
                                 <option key={m.id} value={m.id}>
@@ -4055,52 +3842,71 @@ Každý objekt musí mít klíče:
                             </select>
                           </div>
 
-                          <div>
-                            <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">
-                              Úhel řezu
-                            </label>
+                          {useCloudStockInPlan && cov.totalQty > 0 && (
+                            <span
+                              className={`px-2 py-1 rounded-lg border text-[10px] font-extrabold ${
+                                cov.toBuy === 0 && cov.fromStock > 0
+                                  ? 'bg-emerald-100 border-emerald-300 text-emerald-900'
+                                  : cov.fromStock > 0
+                                    ? 'bg-amber-100 border-amber-300 text-amber-900'
+                                    : 'bg-orange-100 border-orange-300 text-orange-900'
+                              }`}
+                            >
+                              {cov.toBuy === 0 && cov.fromStock > 0
+                                ? `✓ Skladem (${cov.fromStock}/${cov.totalQty} ks)`
+                                : cov.fromStock > 0
+                                  ? `◐ Sklad ${cov.fromStock} / Nákup ${cov.toBuy}`
+                                  : `K nákupu (${cov.toBuy} ks)`}
+                            </span>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => removeItem(item.id)}
+                            className="h-8 px-2.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1 transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Odebrat</span>
+                          </button>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-1">
+                            {['°', '/', '\\', '//', '\\\\', '/\\', '\\/', 'Ø Díra'].map((tok) => (
+                              <button
+                                key={tok}
+                                type="button"
+                                onClick={() => appendAngleToken(item.id, tok)}
+                                className={`h-6.5 px-2 rounded-md text-[11px] font-bold border transition ${
+                                  tok === 'Ø Díra'
+                                    ? 'bg-sky-50 border-sky-200 text-sky-700 hover:bg-sky-100'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                {tok}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                             <input
                               type="text"
                               value={item.angleNote}
                               onChange={(e) => updateItem(item.id, 'angleNote', e.target.value)}
-                              placeholder="např. 45° // 45°"
-                              className="w-full h-8 px-2.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-900"
+                              placeholder="Úhel (např. 45° // 45°)"
+                              className="h-8 px-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-900"
                             />
-                          </div>
-
-                          <div>
-                            <label className="block text-[10px] font-extrabold uppercase text-slate-400 mb-1">
-                              Poznámka
-                            </label>
                             <input
                               type="text"
                               value={item.note}
                               onChange={(e) => updateItem(item.id, 'note', e.target.value)}
-                              placeholder="např. Zabrousit, Ø 14"
-                              className="w-full h-8 px-2.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-800"
+                              placeholder="Poznámka (např. Zabrousit, 2× Ø 14)"
+                              className="h-8 px-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-800"
                             />
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1">
-                          {['°', '/', '\\', '//', '\\\\', '/\\', '\\/', 'Ø Díra'].map((tok) => (
-                            <button
-                              key={tok}
-                              type="button"
-                              onClick={() => appendAngleToken(item.id, tok)}
-                              className={`h-7 px-2 rounded-lg text-[11px] font-bold border transition ${
-                                tok === 'Ø Díra'
-                                  ? 'bg-sky-50 border-sky-200 text-sky-700 hover:bg-sky-100'
-                                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                              }`}
-                            >
-                              {tok}
-                            </button>
-                          ))}
-                        </div>
-
                         {item.angleNote && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
                             <div className="flex items-center gap-2">
                               <span className="text-[10px] font-bold uppercase text-slate-400">Náhled:</span>
                               <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[11px]">
@@ -4115,7 +3921,7 @@ Každý objekt musí mít klíče:
                             </div>
 
                             {orientOptions.length > 1 ? (
-                              <div className="flex flex-wrap items-center gap-1 bg-slate-200/70 border border-slate-200 p-0.5 rounded-lg">
+                              <div className="flex flex-wrap items-center gap-1 bg-slate-100 border border-slate-200 p-0.5 rounded-lg">
                                 {orientOptions.map((ori) => (
                                   <button
                                     key={ori.id}
@@ -4148,14 +3954,14 @@ Každý objekt musí mít klíče:
         </div>
       </div>
 
-      {/* MODAL 1: ZADÁNÍ FIREMNÍHO PINU (AŽ PO KLIKNUTÍ NA „ZKONTROLOVAT SKLAD“) */}
+      {/* MODAL 1: ZADÁNÍ FIREMNÍHO PINU */}
       {isPinModalOpen && (
         <div className="no-print fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3">
           <div className="bg-white border border-slate-300 rounded-2xl max-w-md w-full overflow-hidden shadow-xl">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50">
               <div className="flex items-center gap-2">
                 <Database className="w-5 h-5 text-emerald-600" />
-                <h3 className="text-base font-extrabold text-slate-950">Zkontrolovat Sklad (Disk Google)</h3>
+                <h3 className="text-base font-extrabold text-slate-950">Zkontrolovat sklad (Disk Google)</h3>
               </div>
               <button type="button" onClick={() => setIsPinModalOpen(false)} className="text-slate-400 hover:text-slate-700">
                 <X className="w-5 h-5" />
@@ -4212,7 +4018,7 @@ Každý objekt musí mít klíče:
                 className="h-10 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center gap-2"
               >
                 {cloudStatus === 'loading' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-                <span>Zkontrolovat Sklad</span>
+                <span>Zkontrolovat sklad</span>
               </button>
             </div>
           </div>
@@ -4268,9 +4074,11 @@ Každý objekt musí mít klíče:
                           onChange={(e) => setReturnStockRemnantsOpt(e.target.checked)}
                           className="w-4 h-4 mt-0.5 accent-emerald-600"
                         />
-                        <div className="font-bold text-emerald-800">
-                          Vrátit použitelné zbytky zpět na Sklad ({planData.totalStockRemnantsReturnCount} ks ·{' '}
-                          {formatNum(planData.totalStockRemnantsReturnMeters, 2)} m)
+                        <div>
+                          <div className="font-bold text-emerald-800">
+                            Vrátit použitelné zbytky zpět na Sklad ({planData.totalStockRemnantsReturnCount} ks ·{' '}
+                            {formatNum(planData.totalStockRemnantsReturnMeters, 2)} m)
+                          </div>
                         </div>
                       </label>
                     )}
