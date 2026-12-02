@@ -1010,26 +1010,14 @@ function evaluateCommercialOptions(unmatchedCuts, profileName, materialId, setti
   const lengths = [6000, 12000, 15000];
   const options = lengths.map((len) => packCutsOnCommercialLength(unmatchedCuts, profileName, materialId, len, settings));
 
+  // Výchozí délka je vždy 6 m, pokud se do ní všechny dílce vejdou; jinak nejbližší vyhovující (12 m / 15 m)
   const valid = options.filter((o) => o.oversizeCount === 0);
-  const pool = valid.length > 0 ? valid : options;
+  const best = valid.length > 0 ? valid[0] : options[options.length - 1];
 
-  const scored = pool.map((o) => {
-    const transportFactor = o.barLengthMm === 6000 ? 0 : o.barLengthMm === 12000 ? 220 : 650;
-    const score = o.totalScrapMm * 1.8 + o.totalBuyMm * 0.25 + o.barCount * 80 + transportFactor;
-    return { ...o, score };
-  });
-
-  scored.sort((a, b) => a.score - b.score);
-  const best = scored[0];
-
-  let reason = `Nejúspornější (${best.barCount} ks, odpad ${formatNum(best.scrapPct, 1)} %)`;
-  if (best.barLengthMm === 6000) {
-    reason = `Úsporné + snadná doprava (${best.barCount} ks × 6 m, odpad ${formatNum(best.scrapPct, 1)} %)`;
-  } else if (best.barLengthMm === 12000) {
-    reason = `Méně tyčí a odpadu (${best.barCount} ks × 12 m, odpad ${formatNum(best.scrapPct, 1)} %)`;
-  } else {
-    reason = `Nutné pro dlouhé kusy / nejnižší odpad (${best.barCount} ks × 15 m)`;
-  }
+  const reason =
+    best.barLengthMm === 6000
+      ? `Výchozí 6 m (${best.barCount} ks, odpad ${formatNum(best.scrapPct, 1)} %)`
+      : `Délka dílce vyžaduje ${best.barLengthMm / 1000} m (${best.barCount} ks, odpad ${formatNum(best.scrapPct, 1)} %)`;
 
   return {
     options,
@@ -1465,12 +1453,11 @@ export default function App() {
       });
 
       const commercialEval = evaluateCommercialOptions(unmatchedCuts, grp.profile, grp.material, settings);
-      const userChoice = groupBarLengths[grp.key] || 'auto';
-      const selectedBuyLen = userChoice === 'auto' ? commercialEval.recommendedLength : userChoice;
+      const userChoice = groupBarLengths[grp.key] || 6000;
       const chosenBuyOption =
-        commercialEval.options.find((o) => o.barLengthMm === selectedBuyLen) ||
+        commercialEval.options.find((o) => o.barLengthMm === userChoice) ||
         commercialEval.options[0] || {
-          barLengthMm: selectedBuyLen,
+          barLengthMm: userChoice,
           bars: [],
           barCount: 0,
           totalBuyMm: 0,
@@ -1479,6 +1466,7 @@ export default function App() {
           scrapPct: 0,
           utilPct: 0,
         };
+      const selectedBuyLen = chosenBuyOption.barLengthMm;
 
       const buyBars = chosenBuyOption.bars.map((b, idx) => ({
         ...b,
@@ -2418,46 +2406,87 @@ Každý objekt musí mít klíče:
     const txt = (s) => (hasUnicodeFont ? String(s ?? '') : stripDiacriticsFallback(s));
     const pageW = doc.internal.pageSize.getWidth();
     const pageH = doc.internal.pageSize.getHeight();
-    const margin = 7;
+    const margin = 5;
     const contentW = pageW - margin * 2;
     const todayStr = new Date().toLocaleDateString('cs-CZ');
 
     const drawHeader = (title) => {
       doc.setFont(fontName, 'bold');
-      doc.setFontSize(9.5);
+      doc.setFontSize(8.5);
       doc.setTextColor(71, 85, 105);
-      doc.text(txt(title), margin, margin + 4.5);
+      doc.text(txt(title), margin, margin + 3.5);
 
-      doc.setFontSize(13.5);
+      doc.setFontSize(11);
       doc.setTextColor(15, 23, 42);
-      doc.text(txt(orderNumber || 'ZAKÁZKA'), margin + 54, margin + 4.5);
+      doc.text(txt(orderNumber || 'ZAKÁZKA'), margin + 46, margin + 3.5);
 
       doc.setFont(fontName, 'normal');
-      doc.setFontSize(9.5);
+      doc.setFontSize(8.5);
       doc.setTextColor(71, 85, 105);
-      doc.text(txt(todayStr), pageW - margin, margin + 4.5, { align: 'right' });
+      doc.text(txt(todayStr), pageW - margin, margin + 3.5, { align: 'right' });
 
       doc.setDrawColor(15, 23, 42);
-      doc.setLineWidth(0.5);
-      doc.line(margin, margin + 6.5, pageW - margin, margin + 6.5);
+      doc.setLineWidth(0.4);
+      doc.line(margin, margin + 5, pageW - margin, margin + 5);
     };
 
+    let currentY = margin + 2;
     let hasAddedPageContent = false;
-    const startSection = (title) => {
-      if (hasAddedPageContent) doc.addPage();
+
+    const addSectionToPage = (title, head, body, headStylesTheme) => {
+      if (hasAddedPageContent) {
+        currentY += 4;
+      }
       hasAddedPageContent = true;
-      drawHeader(title);
-      return margin + 9.5;
+
+      // Pokud nezbývá místo na stránce, přidáme novou
+      if (currentY > pageH - 25) {
+        doc.addPage();
+        currentY = margin + 2;
+      }
+
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text(txt(title), margin, currentY + 3);
+      currentY += 5;
+
+      doc.autoTable({
+        startY: currentY,
+        margin: { left: margin, right: margin, bottom: 6 },
+        head,
+        body,
+        theme: 'grid',
+        styles: {
+          font: fontName,
+          fontSize: 8.2,
+          cellPadding: { top: 1, bottom: 1, left: 1.2, right: 1.2 },
+          textColor: [15, 23, 42],
+          lineColor: [203, 213, 225],
+          lineWidth: 0.2,
+          valign: 'middle',
+          overflow: 'ellipsize',
+        },
+        headStyles: {
+          fillColor: headStylesTheme.fill,
+          textColor: headStylesTheme.text,
+          fontStyle: 'bold',
+          fontSize: 7.8,
+          lineColor: headStylesTheme.line,
+          lineWidth: 0.3,
+        },
+      });
+
+      currentY = doc.lastAutoTable.finalY;
     };
 
     if (useCloudStockInPlan && (activeSection === 'all' || activeSection === 'withdrawals')) {
-      const startY = startSection('ODPIS ZE SKLADU (VÝDEJKA)');
       const body = planData.withdrawalGroups.map((g) => {
         const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
         const ret =
           g.stockReturnRemnants.length > 0
             ? g.stockReturnRemnants.map((b) => `${b.stock} mm`).join(', ')
-            : '0 mm (celé tyče)';
+            : '0 mm';
         return [
           txt(g.profile),
           txt(mInfo.shortLabel),
@@ -2467,9 +2496,7 @@ Každý objekt musí mít klíče:
           txt(`${formatNum(g.stockNetDeductKg, 1)} kg`),
         ];
       });
-      if (body.length === 0) {
-        body.push([txt('Žádné položky nejsou k odpisu ze skladu.'), '', '', '', '', '']);
-      } else {
+      if (body.length > 0) {
         body.push([
           txt('CELKEM K ODPISU'),
           '',
@@ -2479,25 +2506,15 @@ Každý objekt musí mít klíče:
           txt(`${formatNum(planData.totalStockNetDeductKg, 1)} kg`),
         ]);
       }
-
-      doc.autoTable({
-        startY,
-        margin: { left: margin, right: margin, bottom: 10 },
-        head: [[txt('PROFIL'), txt('JAKOST'), txt('VZÍT ZE SKLADU'), txt('ODPIS (M)'), txt('ZBYTKY ZPĚT'), txt('HMOTNOST')]],
+      addSectionToPage(
+        'ODPIS ZE SKLADU (VÝDEJKA)',
+        [[txt('PROFIL'), txt('JAKOST'), txt('VZÍT ZE SKLADU'), txt('ODPIS (M)'), txt('ZBYTKY ZPĚT'), txt('HMOTNOST')]],
         body,
-        theme: 'grid',
-        styles: { font: fontName, fontSize: 9.5, textColor: [15, 23, 42], lineColor: [203, 213, 225] },
-        headStyles: { fillColor: [240, 253, 244], textColor: [22, 101, 52], fontStyle: 'bold', lineColor: [22, 163, 74] },
-      });
+        { fill: [240, 253, 244], text: [22, 101, 52], line: [22, 163, 74] }
+      );
     }
 
     if (activeSection === 'all' || activeSection === 'purchase') {
-      const startY = startSection('SOUHRN TYČÍ / NÁKUP MATERIÁLU');
-      doc.setFont(fontName, 'bold');
-      doc.setFontSize(9);
-      doc.setTextColor(154, 52, 18);
-      doc.text(txt(`Doprava: ${planData.transportHint}`), margin, startY + 2);
-
       const body = planData.purchaseGroups.map((g) => {
         const mInfo = MATERIAL_MAP[g.material] || MATERIAL_MAP.S235JR;
         return [
@@ -2509,11 +2526,9 @@ Každý objekt musí mít klíče:
           txt(`${formatNum(g.buyKg, 1)} kg`),
         ];
       });
-      if (body.length === 0) {
-        body.push([txt('Není nutné nic nakupovat – zakázka je plně pokryta ze Skladu.'), '', '', '', '', '']);
-      } else {
+      if (body.length > 0) {
         body.push([
-          txt('CELKEM'),
+          txt('CELKEM K NÁKUPU'),
           '',
           txt(`${planData.totalBuyBars} ks tyčí`),
           txt(`${formatNum(planData.totalBuyMeters, 1)} m`),
@@ -2521,50 +2536,37 @@ Každý objekt musí mít klíče:
           txt(`${formatNum(planData.totalBuyKg, 1)} kg`),
         ]);
       }
-
-      doc.autoTable({
-        startY: startY + 5,
-        margin: { left: margin, right: margin, bottom: 10 },
-        head: [[txt('PROFIL'), txt('JAKOST'), txt('POČET TYČÍ'), txt('CELKEM M'), txt('ODPAD'), txt('HMOTNOST')]],
+      addSectionToPage(
+        `NÁKUP MATERIÁLU  (${planData.transportHint})`,
+        [[txt('PROFIL'), txt('JAKOST'), txt('POČET TYČÍ'), txt('CELKEM M'), txt('ODPAD'), txt('HMOTNOST')]],
         body,
-        theme: 'grid',
-        styles: { font: fontName, fontSize: 9.5, textColor: [15, 23, 42], lineColor: [203, 213, 225] },
-        headStyles: { fillColor: [255, 247, 237], textColor: [154, 52, 18], fontStyle: 'bold', lineColor: [234, 88, 12] },
-      });
+        { fill: [255, 247, 237], text: [154, 52, 18], line: [234, 88, 12] }
+      );
     }
 
     if (activeSection === 'all' || activeSection === 'workshop') {
-      const startY = startSection('ROZPISKA ŘEZÁNÍ – DÍLNA');
       const rows = planData.flatRows;
       const showSource = useCloudStockInPlan;
       const showDetail = planData.hasAnyAngle;
       const showNote = planData.hasAnyNote;
 
-      const availH = pageH - 25;
-      const idealRowH = availH / Math.max(1, rows.length + 2);
-      let fontSize = 10;
-      let cellPadV = 1.8;
-      if (idealRowH < 4.8) { fontSize = 8.2; cellPadV = 0.85; }
-      else if (idealRowH < 6.2) { fontSize = 9.0; cellPadV = 1.1; }
-      else if (idealRowH < 8.0) { fontSize = 9.8; cellPadV = 1.5; }
-
       const columns = [];
-      if (showSource) columns.push({ header: txt('ZDROJ'), key: 'src', align: 'center', w: 14 });
+      if (showSource) columns.push({ header: txt('ZDROJ'), key: 'src', align: 'center', w: 13 });
       columns.push(
-        { header: txt('TYČ'), key: 'tyc', align: 'center', w: 11 },
-        { header: txt('VYK.'), key: 'vyk', align: 'center', w: 14 },
-        { header: txt('POL.'), key: 'pol', align: 'center', w: 10 },
-        { header: txt('KS'), key: 'ks', align: 'center', w: 9 },
+        { header: txt('TYČ'), key: 'tyc', align: 'center', w: 10 },
+        { header: txt('VYK.'), key: 'vyk', align: 'center', w: 13 },
+        { header: txt('POL.'), key: 'pol', align: 'center', w: 9 },
+        { header: txt('KS'), key: 'ks', align: 'center', w: 8 },
         { header: txt('MATERIÁL – DÉLKA (MM)'), key: 'matLen', align: 'center', w: 0 },
-        { header: txt('MAT.'), key: 'mat', align: 'center', w: 18 }
+        { header: txt('MAT.'), key: 'mat', align: 'center', w: 16 }
       );
-      if (showDetail) columns.push({ header: txt('DETAIL'), key: 'detail', align: 'center', w: isLandscape ? 40 : 32 });
-      if (showNote) columns.push({ header: txt('POZNÁMKA'), key: 'note', align: 'left', w: isLandscape ? 40 : 28 });
-      columns.push({ header: txt('HMOTNOST'), key: 'kg', align: 'right', w: 19 });
-      columns.push({ header: txt('OK'), key: 'ok', align: 'center', w: 8 });
+      if (showDetail) columns.push({ header: txt('DETAIL'), key: 'detail', align: 'center', w: isLandscape ? 36 : 28 });
+      if (showNote) columns.push({ header: txt('POZNÁMKA'), key: 'note', align: 'left', w: isLandscape ? 36 : 24 });
+      columns.push({ header: txt('HMOTNOST'), key: 'kg', align: 'right', w: 17 });
+      columns.push({ header: txt('OK'), key: 'ok', align: 'center', w: 7 });
 
       const fixedSum = columns.reduce((s, c) => s + c.w, 0);
-      const flexW = Math.max(38, contentW - fixedSum);
+      const flexW = Math.max(30, contentW - fixedSum);
       const columnStyles = {};
       columns.forEach((c, idx) => {
         columnStyles[idx] = { halign: c.align, cellWidth: c.w === 0 ? flexW : c.w };
@@ -2603,16 +2605,28 @@ Každý objekt musí mít klíče:
         })
       );
 
+      if (hasAddedPageContent) currentY += 4;
+      if (currentY > pageH - 25) {
+        doc.addPage();
+        currentY = margin + 2;
+      }
+
+      doc.setFont(fontName, 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text(txt('ROZPISKA ŘEZÁNÍ – DÍLNA'), margin, currentY + 3);
+      currentY += 5;
+
       doc.autoTable({
-        startY,
-        margin: { top: margin + 9.5, left: margin, right: margin, bottom: 9 },
+        startY: currentY,
+        margin: { left: margin, right: margin, bottom: 8 },
         head: [columns.map((c) => c.header)],
         body: bodyRows,
         theme: 'grid',
         styles: {
           font: fontName,
-          fontSize,
-          cellPadding: { top: cellPadV, bottom: cellPadV, left: 1.4, right: 1.4 },
+          fontSize: 8.0,
+          cellPadding: { top: 0.9, bottom: 0.9, left: 1.1, right: 1.1 },
           textColor: [15, 23, 42],
           lineColor: [203, 213, 225],
           lineWidth: 0.2,
@@ -2623,9 +2637,9 @@ Každý objekt musí mít klíče:
           fillColor: [255, 255, 255],
           textColor: [51, 65, 85],
           fontStyle: 'bold',
-          fontSize: Math.max(7.4, fontSize - 1.1),
+          fontSize: 7.2,
           lineColor: [15, 23, 42],
-          lineWidth: 0.35,
+          lineWidth: 0.3,
         },
         columnStyles,
         didParseCell: (data) => {
@@ -2656,25 +2670,25 @@ Každý objekt musí mít klíče:
             const mInfo = MATERIAL_MAP[r.material] || MATERIAL_MAP.S235JR;
             const [rr, gg, bb] = mInfo.pdfRgb || [148, 163, 184];
             doc.setDrawColor(rr, gg, bb);
-            doc.setLineWidth(0.7);
-            const uy = data.cell.y + data.cell.height - 1.1;
-            doc.line(data.cell.x + 2, uy, data.cell.x + data.cell.width - 2, uy);
+            doc.setLineWidth(0.6);
+            const uy = data.cell.y + data.cell.height - 0.8;
+            doc.line(data.cell.x + 1.5, uy, data.cell.x + data.cell.width - 1.5, uy);
           }
 
           if (detailColIdx >= 0 && data.column.index === detailColIdx && r.angleNote) {
             const geom = getAngleGeometry(r.angleNote, r.profile, r.profileOrient);
             if (geom) {
-              const diagW = isLandscape ? 15 : 12.5;
-              const diagH = Math.min(4.2, data.cell.height - 1.2);
-              const ox = data.cell.x + data.cell.width - diagW - 1.2;
+              const diagW = isLandscape ? 13 : 11;
+              const diagH = Math.min(3.8, data.cell.height - 1);
+              const ox = data.cell.x + data.cell.width - diagW - 1;
               const oy = data.cell.y + (data.cell.height - diagH) / 2;
               const sx = diagW / 80;
               const sy = diagH / 24;
 
               doc.setFont(fontName, 'bold');
-              doc.setFontSize(Math.max(7.2, fontSize - 1));
+              doc.setFontSize(7.0);
               doc.setTextColor(15, 23, 42);
-              doc.text(txt(r.angleNote), ox - 1.2, data.cell.y + data.cell.height / 2 + 1.0, { align: 'right' });
+              doc.text(txt(r.angleNote), ox - 1, data.cell.y + data.cell.height / 2 + 0.8, { align: 'right' });
 
               const pTL = [ox + geom.topLeft * sx, oy + 3 * sy];
               const pTR = [ox + geom.topRight * sx, oy + 3 * sy];
@@ -2682,26 +2696,25 @@ Každý objekt musí mít klíče:
               const pBL = [ox + geom.botLeft * sx, oy + 21 * sy];
 
               doc.setDrawColor(15, 23, 42);
-              doc.setLineWidth(0.28);
-              doc.setLineDashPattern([], 0);
+              doc.setLineWidth(0.25);
               doc.line(pTL[0], pTL[1], pTR[0], pTR[1]);
               doc.line(pTR[0], pTR[1], pBR[0], pBR[1]);
               doc.line(pBR[0], pBR[1], pBL[0], pBL[1]);
               doc.line(pBL[0], pBL[1], pTL[0], pTL[1]);
 
               doc.setDrawColor(220, 38, 38);
-              doc.setLineWidth(0.45);
+              doc.setLineWidth(0.4);
               if (geom.hasLeftCut) doc.line(pTL[0], pTL[1], pBL[0], pBL[1]);
               if (geom.hasRightCut) doc.line(pTR[0], pTR[1], pBR[0], pBR[1]);
             }
           }
 
           if (data.column.index === okColIdx) {
-            const boxSize = Math.min(3.3, data.cell.height - 1.5);
+            const boxSize = Math.min(2.8, data.cell.height - 1);
             const bx = data.cell.x + (data.cell.width - boxSize) / 2;
             const by = data.cell.y + (data.cell.height - boxSize) / 2;
             doc.setDrawColor(100, 116, 139);
-            doc.setLineWidth(0.25);
+            doc.setLineWidth(0.2);
             doc.rect(bx, by, boxSize, boxSize);
           }
         },
@@ -2712,9 +2725,9 @@ Každý objekt musí mít klíče:
     for (let i = 1; i <= pageCount; i++) {
       doc.setPage(i);
       doc.setFont(fontName, 'normal');
-      doc.setFontSize(8);
+      doc.setFontSize(7.5);
       doc.setTextColor(100, 116, 139);
-      doc.text(txt(`RIKVAN Řezný Plán · Strana ${i} / ${pageCount}`), pageW - margin, pageH - 4, { align: 'right' });
+      doc.text(txt(`RIKVAN Řezný Plán · Strana ${i} / ${pageCount}`), pageW - margin, pageH - 3, { align: 'right' });
     }
 
     return doc;
@@ -3691,7 +3704,7 @@ Každý objekt musí mít klíče:
 
                         {g.buyBars.length > 0 && (
                           <div className="inline-flex bg-white border border-slate-200 p-0.5 rounded-xl">
-                            {['auto', 6000, 12000, 15000].map((lenOpt) => (
+                            {[6000, 12000, 15000, 'auto'].map((lenOpt) => (
                               <button
                                 key={lenOpt}
                                 type="button"
@@ -3890,17 +3903,6 @@ Každý objekt musí mít klíče:
                               </td>
                               <td className="py-2.5 px-2">
                                 <div className="inline-flex flex-wrap bg-slate-100 border border-slate-200 p-0.5 rounded-xl gap-0.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setGroupBarLengths((p) => ({ ...p, [g.key]: 'auto' }))}
-                                    className={`h-7 px-2 rounded-lg text-[11px] font-bold transition ${
-                                      g.buyChoiceMode === 'auto'
-                                        ? 'bg-amber-600 text-white shadow-xs'
-                                        : 'text-slate-600 hover:text-slate-900'
-                                    }`}
-                                  >
-                                    Auto ({g.recommendedLength / 1000}m)
-                                  </button>
                                   {g.commercialOptions.map((opt) => (
                                     <button
                                       key={opt.barLengthMm}
@@ -3918,6 +3920,17 @@ Každý objekt musí mít klíče:
                                       {opt.barLengthMm / 1000}m ({opt.barCount}ks)
                                     </button>
                                   ))}
+                                  <button
+                                    type="button"
+                                    onClick={() => setGroupBarLengths((p) => ({ ...p, [g.key]: 'auto' }))}
+                                    className={`h-7 px-2 rounded-lg text-[11px] font-bold transition ${
+                                      g.buyChoiceMode === 'auto'
+                                        ? 'bg-amber-600 text-white shadow-xs'
+                                        : 'text-slate-600 hover:text-slate-900'
+                                    }`}
+                                  >
+                                    Auto ({g.recommendedLength / 1000}m)
+                                  </button>
                                 </div>
                               </td>
                               <td className="py-2.5 px-2 text-center">
